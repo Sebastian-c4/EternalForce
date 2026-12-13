@@ -9,3 +9,6 @@ C4EF_MSG = {
 	jedi = { %s_jedi_new%, %s_jedi_nodrop%, %s_jedi_prof%, %s_jedi_kit% },
 	sith = { %s_sith_new%, %s_sith_nodrop%, %s_sith_prof%, %s_sith_kit% },
 }
+
+-- 侵蚀度变化的消息栏播报：上升 / 下降 / 当前（数值由 Lua 拼进去）
+C4EF_MSG_EROSION = { up = %s_erosion_up%, down = %s_erosion_down%, now = %s_erosion_now% }

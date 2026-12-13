@@ -54,6 +54,11 @@ local function NewSprite(opts)
 		items = opts.items or {},
 		equipped = opts.equipped or {},
 		known = opts.known or {},
+		usable = opts.usable,
+		-- CMessageDisplayText 通道要用到的精灵字段
+		m_id = opts.m_id or 0x42,
+		m_sName = opts.name or "测试者",
+		m_baseStats = { m_colors = { get = function(self, i) return 0 end } },
 	}
 end
 
@@ -78,8 +83,49 @@ C4EF_MSG = nil
 Infinity_DoFile = function(name)
 	if name == "C4EFStr" then
 		C4EF_MSG = { jedi = { 11, 12, 13, 14 }, sith = { 21, 22, 23, 24 } }
+		C4EF_MSG_EROSION = { up = 31, down = 32, now = 33 }
 	end
 end
+
+-- 侵蚀度播报的兜底通道（EEex 消息通道不可用时走这里）
+EEex_Sprite_GetName = function(sp) return sp.name or "测试者" end
+Infinity_FetchString = function(ref)
+	local t = { [31] = "侵蚀度上升", [32] = "侵蚀度下降", [33] = "当前" }
+	return t[ref] or ("<strref " .. tostring(ref) .. ">")
+end
+
+-- 主通道：CMessageDisplayText（m_name / m_text 是 CString，能放动态数字）。
+-- stub 只记录「名字|正文|overHead」，真实构造写法见 M_C4EF.lua 的 SayNamed。
+local named = {}
+EEex_NewUD = function(cls)
+	local o = { __cls = cls }
+	function o:Construct(name, text, nameColor, textColor, marker, caller, target)
+		o.__name = name
+		o.__text = text and text.__cstring or nil
+		o.__colors = tostring(nameColor) .. "/" .. tostring(textColor)
+		o.__marker = marker
+		o.__target = target
+	end
+	return o
+end
+EEex_RunWithStackManager = function(entries, fn)
+	local mgr = {}
+	function mgr:getUD(name)
+		for i = 1, #entries do
+			if entries[i].name == name then
+				return { __cstring = entries[i].constructor.args[1] }
+			end
+		end
+	end
+	return fn(mgr)
+end
+CVidPalette = { RANGE_COLORS = { get = function(self, i) return 0 end } }
+EngineGlobals = { g_pBaldurChitin = { m_cMessageHandler = {
+	AddMessage = function(self, msg, x)
+		named[#named + 1] = tostring(msg.__name) .. "|" .. tostring(msg.__text) ..
+			"|over=" .. tostring(msg.m_overHead)
+	end,
+} } }
 
 EEex_Action_ExecuteResponseStringOnAIBaseInstantly = function(str, sp)
 	local res = str:match('^ReallyForceSpellRES%("([^"]+)",Myself%)$')
@@ -88,9 +134,19 @@ EEex_Action_ExecuteResponseStringOnAIBaseInstantly = function(str, sp)
 end
 
 -- 只认模块里用到的几种触发器
+-- Kit() 的参数是 KIT.IDS 符号（c4JediA…），不是显示名 "JediA"：
+-- 传错符号时引擎解析不出 kit，这里同样抛错，免得测试替真实环境"兜住"这个 bug。
+local C4EF_KIT_IDS = {
+	c4JediA = "JediA", c4JediB = "JediB", c4JediC = "JediC", c4JediD = "JediD",
+	c4SithA = "SithA", c4SithB = "SithB",
+}
 EEex_Trigger_EvalConditionalStringAsAIBase = function(cond, sp)
 	local kit = cond:match("^Kit%(Myself,(%w+)%)$")
-	if kit then return kit == sp.kit end
+	if kit then
+		local name = C4EF_KIT_IDS[kit]
+		if not name then error("Kit symbol not in KIT.IDS: " .. kit) end
+		return name == sp.kit
+	end
 
 	local lv = cond:match("^LevelLT%(Myself,(%d+)%)$")
 	if lv then return (sp.level or 1) < tonumber(lv) end
@@ -119,6 +175,17 @@ EEex_Trigger_EvalConditionalStringAsAIBase = function(cond, sp)
 		return false
 	end
 
+	-- HaveSpellRES = 已记忆且还有次数；先天能力点一次就用完（书里还在，但不可用）
+	local usable = cond:match('^HaveSpellRES%("([^"]+)"%)$')
+	if usable then
+		local list = sp.usable
+		if list == nil then list = sp.known end
+		for i = 1, #list do
+			if list[i] == usable then return true end
+		end
+		return false
+	end
+
 	if cond == "CheckStat(Myself,1,AURACLEANSING)" then return sp.aura == true end
 
 	return false
@@ -141,7 +208,8 @@ Infinity_GetINIString = function(section, key, def)
 end
 local function Advance(sec) gameTicks = gameTicks + sec * 30 * fps end
 
-Infinity_DisplayString = function() end
+local displayed = {}
+Infinity_DisplayString = function(s) displayed[#displayed + 1] = s end
 
 --------------------------------------------------
 -- 载入真实模块
@@ -181,10 +249,20 @@ local function Casts()
 	return table.concat(casts, ",")
 end
 
+local function Displays()
+	return table.concat(displayed, " | ")
+end
+
+local function Named()
+	return table.concat(named, " | ")
+end
+
 local function Reset()
 	calls = {}
 	msgs = {}
 	casts = {}
+	displayed = {}
+	named = {}
 end
 
 --------------------------------------------------
@@ -195,7 +273,12 @@ print("[1] 光剑表")
 ok(#C4EF_SABRES == 32, "32 条光剑（" .. tostring(#C4EF_SABRES) .. "）")
 
 local kitSet = {}
-for i = 1, #C4EF_KITS do kitSet[C4EF_KITS[i]] = true end
+for i = 1, #C4EF_KITS do
+	local k = C4EF_KITS[i]
+	kitSet[(type(k) == "table" and k[1]) or k] = true   -- 写成字符串时让它在这里露馅而不是报错
+end
+ok(C4EF_KITS[1][2] ~= nil and C4EF_KIT_IDS[C4EF_KITS[1][2]] == C4EF_KITS[1][1],
+	"C4EF_KITS 的第二列是 KIT.IDS 符号")
 
 local allKitOk = true
 for i = 1, #C4EF_SABRES do
@@ -382,9 +465,9 @@ ok(CountOp(321) == 9, "清 7 条侵蚀递增泵 + 2 条七型旧写入者（" ..
 
 print("[9] 剑式切换菜单")
 
-local function MenuCastFor(kit, level, known)
+local function MenuCastFor(kit, level, known, usable)
 	Reset()
-	local s = NewSprite({ kit = kit, slot = 1, level = level, known = known })
+	local s = NewSprite({ kit = kit, slot = 1, level = level, known = known, usable = usable })
 	C4EF_SyncStyleMenu(s)
 	return Casts()
 end
@@ -400,6 +483,12 @@ ok(MenuCastFor("JediB", 30) == "c4efJj6R", "JediB 30 级仍是六型")
 ok(MenuCastFor("JediC", 13) == "c4efJj7R", "JediC -> 七型菜单")
 ok(MenuCastFor("JediD", 3) == "c4efJj7R", "JediD（低等级）也是七型菜单")
 ok(MenuCastFor("JediB", 9, { "c4efJj40" }) == "", "菜单已经对了就不重复发")
+-- 换剑式菜单是一日一次的先天能力：点一次就用完，但法术本身还在书里。
+-- 只用 HaveKnownSpellRES 判「还在」→ 切一次之后就再也不发（用户实测就是丢技能）。
+ok(MenuCastFor("JediB", 9, { "c4efJj40" }, {}) == "c4efJj4R",
+	"菜单在书里但已经用完 -> 重新发一次")
+ok(MenuCastFor("JediD", 26, { "c4efJj70" }, { "c4efJj70" }) == "",
+	"七型菜单还能点 -> 不动")
 ok(MenuCastFor("SithB", 20, { "c4efJj70" }) == "c4efJj0R", "西斯带着菜单 -> 清空")
 ok(MenuCastFor("SithB", 20) == "", "西斯没有菜单 -> 什么都不做")
 ok(MenuCastFor(nil, 9) == "", "不是剑式宗派 -> 不处理")
@@ -452,62 +541,162 @@ local afterKit = NewSprite({
 C4EFJJ(nil, afterKit)
 ok(Casts() == "c4ef604Z", "换宗派后立刻补回被抹掉的 HLA（" .. Casts() .. "）")
 
+-- 每秒巡检（c4efSabF → C4EFSYNC）也要对账：AddKit 排在玩家动作队列上，
+-- 紧随其后的 c4efIdN 可能先跑到，只靠 402 会漏。
+local function GivenOp(op)
+	local out = {}
+	for i = 1, #calls do
+		if calls[i].op == op then out[#out + 1] = calls[i].res end
+	end
+	table.sort(out)
+	return table.concat(out, ",")
+end
+
+Reset()
+local burst = NewSprite({
+	kit = "JediD", slot = 1, level = 26, known = { "c4efJj70" },
+	vars = {
+		["c4EF_Learned_604"] = 1, ["c4EF_Learned_605"] = 1,
+		["c4EF_Jedi_Master"] = 1, ["c4EF_Jedi_Enlightened"] = 1,
+	},
+})
+C4EFSYNC(nil, burst)
+ok(Casts() == "c4ef604Z,c4ef605Z",
+	"每秒巡检补回被 AddKit 抹掉的 HLA（" .. Casts() .. "）")
+ok(GivenOp(171) == "" and GivenOp(172) == "",
+	"601/603 是 AP_ 标记，不该往法术书里塞（171=" .. GivenOp(171) .. " 172=" .. GivenOp(172) .. "）")
+ok(CountOp(321) == 0, "补书不重放效果，不需要 321 清 177（321=" .. CountOp(321) .. "）")
+
+-- 旧版本（有 bug 的那版）用 171 把 601/603/701 塞进了书里，特技栏多出点了没反应的按钮
+Reset()
+local burst2 = NewSprite({
+	kit = "JediD", slot = 1, level = 26,
+	known = { "c4efJj70", "c4ef604", "c4ef605", "c4ef601", "c4ef603" },
+	vars = { ["c4EF_Learned_604"] = 1, ["c4EF_Learned_605"] = 1,
+		["c4EF_Jedi_Master"] = 1, ["c4EF_Jedi_Enlightened"] = 1 },
+})
+C4EFSYNC(nil, burst2)
+ok(Casts() == "", "HLA 都在 -> 不补（" .. Casts() .. "）")
+ok(GivenOp(172) == "c4ef601,c4ef603",
+	"误入法术书的标记法术用 172 收掉（" .. GivenOp(172) .. "）")
+ok(GivenOp(171) == "", "不再用 171 往书里塞标记（171=" .. GivenOp(171) .. "）")
+
+Reset()
+local sithLord = NewSprite({
+	kit = "SithB", slot = 1, level = 26, known = { "c4efJj70" },
+	vars = { ["c4EF_Learned_702"] = 1, ["c4EF_Sith_Master"] = 1 },
+})
+C4EFSYNC(nil, sithLord)
+ok(Casts():find("c4ef702Z", 1, true) ~= nil, "西斯大君同理补 702（" .. Casts() .. "）")
+ok(GivenOp(171) == "" and GivenOp(172) == "",
+	"西斯大君也不往书里塞 701（171=" .. GivenOp(171) .. "）")
+
+Reset()
+local pending = NewSprite({
+	kit = "JediB", slot = 1, level = 9, known = { "c4efJj10" },
+	vars = { ["c4EF_Jedi_Master"] = 1 },
+})
+C4EFSYNC(nil, pending)
+ok(Casts() == "c4efJj4R" and GivenOp(171) == "" and GivenOp(172) == "",
+	"武士不碰标记法术（" .. Casts() .. "）")
+
+-- 剑式菜单也走每秒巡检：用完（或干脆丢了）的时候 1 秒内自动还回来
+Reset()
+local noMenu = NewSprite({ kit = "JediD", slot = 1, level = 26, known = {} })
+C4EFSYNC(nil, noMenu)
+ok(Casts() == "c4efJj7R", "每秒巡检补回剑式菜单（" .. Casts() .. "）")
+
 --------------------------------------------------
 -- 11. 侵蚀度（Lua 单一写入者）
 --------------------------------------------------
 
 print("[11] 侵蚀度")
 
--- 读档：清 7 条旧递增泵，把被旧 bug 泵大的值压回 29，并换上图标
+-- 读档：清 7 条旧递增泵，把被旧 bug 泵大的值压回 29，并换成第 5 档图标
 Reset()
 local jedi = NewSprite({ kit = "JediB", slot = 1, level = 12,
 	vars = { ["c4EF_Erosion_Stat"] = 200, ["c4EF_Erosion_Icon"] = 200 } })
 ok(C4EF_SyncErosion(jedi) == true, "读档同步返回 true")
 ok(jedi.vars["c4EF_Erosion_Stat"] == 29, "老档 200 -> clamp 29（" ..
 	tostring(jedi.vars["c4EF_Erosion_Stat"]) .. "）")
-ok(jedi.vars["c4EF_Erosion_Icon"] == 29, "图标变量记成 29")
+ok(jedi.vars["c4EF_Erosion_Icon"] == 5, "图标变量记成档位 5（" ..
+	tostring(jedi.vars["c4EF_Erosion_Icon"]) .. "）")
 ok(CountOp(321) == 7, "清了 7 条旧递增泵（" .. CountOp(321) .. "）")
-ok(Casts() == "c4efEI29", "施放 c4efEI29（" .. Casts() .. "）")
+ok(Casts() == "c4efEI5", "施放第 5 档图标（" .. Casts() .. "）")
 
 Reset()
 C4EF_SyncErosion(jedi)
 ok(Casts() == "", "数值和图标已经一致 -> 不重复施放")
 
--- 增量：5 -> 6
+-- 增量：5 -> 6 跨档（1-5 档 -> 6-10 档），消息栏报精确值
 Reset()
 jedi.vars["c4EF_Erosion_Stat"] = 5
-jedi.vars["c4EF_Erosion_Icon"] = 5
+jedi.vars["c4EF_Erosion_Icon"] = 1
 C4EFER1(nil, jedi)
 ok(jedi.vars["c4EF_Erosion_Stat"] == 6, "C4EFER1 +1 -> 6")
-ok(Casts() == "c4efEI6", "换图标 6（" .. Casts() .. "）")
+ok(Casts() == "c4efEI2", "跨档换图标 2（" .. Casts() .. "）")
+ok(Named() == "测试者|侵蚀度上升 1（当前 6）|over=0",
+	"CMessageDisplayText 播报（名字 + 正文分开传）" .. Named())
+ok(Displays() == "", "走原版通道时不再打纯文本行（" .. Displays() .. "）")
 
--- 0 以下钳住
+-- EEex 上没有消息通道时退回 Infinity_DisplayString（名字自己拼）
+Reset()
+local savedGlobals = EngineGlobals
+EngineGlobals = nil
+jedi.vars["c4EF_Erosion_Stat"] = 6
+jedi.vars["c4EF_Erosion_Icon"] = 2
+C4EFER1(nil, jedi)
+ok(Named() == "", "没有消息通道 -> 不构造 CMessageDisplayText")
+ok(Displays() == "测试者：侵蚀度上升 1（当前 7）", "退回纯文本行（" .. Displays() .. "）")
+EngineGlobals = savedGlobals
+
+-- 同一档内：图标不换，但消息照报
+Reset()
+jedi.vars["c4EF_Erosion_Stat"] = 6
+jedi.vars["c4EF_Erosion_Icon"] = 2
+C4EFER1(nil, jedi)
+ok(Casts() == "", "同档不重发图标")
+ok(Named() == "测试者|侵蚀度上升 1（当前 7）|over=0", "同档也播报（" .. Named() .. "）")
+
+-- 0 以下钳住：值不动就不播报
 Reset()
 jedi.vars["c4EF_Erosion_Stat"] = 0
 jedi.vars["c4EF_Erosion_Icon"] = 0
 C4EFERM(nil, jedi)
 ok(jedi.vars["c4EF_Erosion_Stat"] == 0, "0 - 1 钳在 0，不会变负")
 ok(Casts() == "", "图标本来就是 0 -> 不重复清")
+ok(Displays() == "" and Named() == "", "没变就不播报（" .. Displays() .. "/" .. Named() .. "）")
 
--- 各档增量
+-- 各档增量：0 -> 2 -> 5 -> 9 -> 14，档位 1 / 1 / 2 / 3
 Reset()
 jedi.vars["c4EF_Erosion_Stat"] = 0
+jedi.vars["c4EF_Erosion_Icon"] = 0
 C4EFER2(nil, jedi)
 C4EFER3(nil, jedi)
 C4EFER4(nil, jedi)
 C4EFER5(nil, jedi)
 ok(jedi.vars["c4EF_Erosion_Stat"] == 14, "2+3+4+5 = 14（" ..
 	tostring(jedi.vars["c4EF_Erosion_Stat"]) .. "）")
-ok(Casts() == "c4efEI2,c4efEI5,c4efEI9,c4efEI14", "每档都换图标（" .. Casts() .. "）")
+ok(Casts() == "c4efEI1,c4efEI2,c4efEI3", "按档换图标（" .. Casts() .. "）")
+ok(#named == 4, "四次变化各播报一次（" .. tostring(#named) .. "）")
+
+-- 5 档的颜色/条数：20->21 是最后一档
+Reset()
+jedi.vars["c4EF_Erosion_Stat"] = 20
+jedi.vars["c4EF_Erosion_Icon"] = 4
+C4EFER1(nil, jedi)
+ok(jedi.vars["c4EF_Erosion_Icon"] == 5, "20 -> 21 进第 5 档")
+ok(Casts() == "c4efEI5", "第 5 档图标（" .. Casts() .. "）")
 
 -- 30 是堕落线：不能钳在 29，否则永远堕落不了
 Reset()
 jedi.vars["c4EF_Erosion_Stat"] = 27
-jedi.vars["c4EF_Erosion_Icon"] = 27
+jedi.vars["c4EF_Erosion_Icon"] = 5
 C4EFER5(nil, jedi)
 ok(jedi.vars["c4EF_Erosion_Stat"] == 30, "27 + 5 钳在 30（" ..
 	tostring(jedi.vars["c4EF_Erosion_Stat"]) .. "）")
-ok(Casts() == "c4efEI29", "图标只做到 29（" .. Casts() .. "）")
+ok(Casts() == "", "已经第 5 档 -> 图标不重发")
+ok(Named() == "测试者|侵蚀度上升 3（当前 30）|over=0", "按实际增量播报（" .. Named() .. "）")
 
 -- 归零回调（c4efES0 → 402）
 Reset()
@@ -516,7 +705,7 @@ ok(jedi.vars["c4EF_Erosion_Stat"] == 0, "C4EFER0 归零侵蚀度")
 ok(jedi.vars["c4EF_Erosion_Icon"] == 0, "图标变量一起归零")
 ok(Casts() == "c4efEI0", "施放 c4efEI0 清图标（" .. Casts() .. "）")
 
--- 西斯不记侵蚀度（旧脚本：见到非 0 就归零；也没有图标）
+-- 西斯不记侵蚀度（旧脚本：见到非 0 就归零；也没有图标、不播报）
 Reset()
 local sith = NewSprite({ kit = "SithA", slot = 2, level = 12,
 	vars = { ["c4EF_Erosion_Stat"] = 7, ["c4EF_Erosion_Icon"] = 3 } })
@@ -530,6 +719,7 @@ sith.vars["c4EF_Erosion_Stat"] = 0
 C4EFER5(nil, sith)
 ok(sith.vars["c4EF_Erosion_Stat"] == 0, "西斯用黑暗技能也不累计")
 ok(#casts == 0, "西斯不换图标")
+ok(#named == 0 and #displayed == 0, "西斯不播报")
 
 -- 非队友 / nil
 Reset()

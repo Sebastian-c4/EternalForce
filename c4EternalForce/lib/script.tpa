@@ -13,6 +13,10 @@ DEFINE_ACTION_FUNCTION script BEGIN
 		OUTER_SET s_sith_nodrop = RESOLVE_STR_REF (@1022)
 		OUTER_SET s_sith_prof   = RESOLVE_STR_REF (@1023)
 		OUTER_SET s_sith_kit    = RESOLVE_STR_REF (@1024)
+		//侵蚀度变化的消息栏播报（数值是 Lua 拼的，这里只解析三段固定文字）
+		OUTER_SET s_erosion_up   = RESOLVE_STR_REF (@1051)
+		OUTER_SET s_erosion_down = RESOLVE_STR_REF (@1052)
+		OUTER_SET s_erosion_now  = RESOLVE_STR_REF (@1053)
 		COPY ~%mod_root%/lua/C4EFStr.lua~ ~override/C4EFStr.lua~ EVALUATE_BUFFER
 
 		OUTER_SPRINT sabre_once_baf ~%SCRIPTS%/sabre_fixup.baf~

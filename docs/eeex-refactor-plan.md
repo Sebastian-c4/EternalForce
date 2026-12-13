@@ -14,7 +14,7 @@
 
 1. **关键形态/等级由 CLAB 写 local**，Lua 读 local 决定行为；混合形态（部分脚本、部分 Lua）可接受。
 2. **1 秒一次的轻量去重可接受**（用于幂等校正，不做重逻辑）。
-3. Lua 必须同时跑 **Lua 5.2.4 与 LuaJIT 2.1**，两边输出逐字节一致（`tools/test_c4ef.lua` 127 条断言）。
+3. Lua 必须同时跑 **Lua 5.2.4 与 LuaJIT 2.1**，两边输出逐字节一致（`tools/test_c4ef.lua` 152 条断言）。
 4. **v5.0 起硬依赖 EEex**：`c4EternalForce.tp2` 有 `REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000`，
    `lib/_always.tph` 的 `c4ef_eeex` 由该判定给出。`c4ef_lua_sabre=0` 的回落分支已不可达（剑式菜单与 HLA 对账的脚本块已删），
    要回落只能用 4.5 版。
@@ -38,10 +38,10 @@
 | 机制 | 源文件 | 每份块数 | 状态 | 迁移方式 |
 |---|---|---|---|---|
 | 光剑给/收 | `sabre_check.baf`（160）→ `sabre_fixup.baf`（3） | **3**（原 160） | ✅ 已完成 | 402 + `AddLoadedListener` + 1 秒巡检入口 |
-| 剑式菜单发放 | `styles_switch_skill.baf` 前 8 块 | **0**（原 8） | ✅ 已完成 | CLAB `ABILITY7`（3/6/9/12/15 级列）+ `c4efId*` 的 402 `C4EFJJ` |
-| HLA 学习补发 | `skills_HLA_1/2.baf` | **0**（原 19） | ✅ 已完成 | `AP_C4EF*W` 拾取包装 + `C4EF_SyncHLA`（读档/换宗派） |
+| 剑式菜单发放 | `styles_switch_skill.baf` 前 8 块 | **0**（原 8） | ✅ 已完成 | CLAB `ABILITY7`（3/6/9/12/15 级列）+ `c4efId*` 的 402 `C4EFJJ`；菜单是**一日一次**的先天能力，用完由每秒巡检按 `HaveSpellRES` 重发（见 §9 的 12-13 末条） |
+| HLA 学习补发 | `skills_HLA_1/2.baf` | **0**（原 19） | ✅ 已完成 | `AP_C4EF*W` 拾取包装 + `C4EF_SyncHLA`（读档 / 换宗派 / **每秒 `c4efSabF` 巡检**）；601/603/701 是 `AP_` 标记（当场施放、不进法术书），只把误入书里的副本用 `172` 收掉 |
 | 七型持续与还原 | `styles_form7_last/end/fallback.baf`（已删） | **0**（原 60） | ✅ 已完成 | Lua 单写者：入口 `402 → C4EFJS0`、堕落 `402 → C4EFJS1`、读档 + 每秒 `c4efSabF` 巡检 `C4EF_SyncForm7`；`Form7Start` 用 `Infinity_GetGameTicks`（运行时按 `Maximum Frame Rate` 取 30 × fps，见 §9 的 12-10 / 12-11 条目），时长 12–60 s + 120 s 硬上限 |
-| 侵蚀状态↔图标 | `erosion_icon_1/2.baf` | **0**（原 31） | ✅ 已完成 | 技能挂 `402 → C4EFER*`（每次施法 ±n 一次），Lua 写 local + 施放 `c4efEI%d`；读档清旧递增泵并 clamp |
+| 侵蚀状态↔图标 | `erosion_icon_1/2.baf` | **0**（原 31） | ✅ 已完成 | 技能挂 `402 → C4EFER*`（每次施法 ±n 一次），Lua 写 local + 施放 `c4efEI<档位>`（5 档）；每次变化再用 `SayErosion` 把「名字 + 增量 + 当前值」打到消息栏；读档清旧递增泵并 clamp |
 | 转职推进 + 堕落/救赎 | `kit_upgrade.baf` + `alignment_change.baf` | 14 | 未搬 | 状态机（无升级/声望事件 → 需调度器） |
 | 双剑 C/D 冲突提示 | `sabre_check_both.baf` | 8 | 未搬 | 并进 `C4EF_SABRES` 同源校正 |
 | 护甲补发 | `armor_check.baf` | 5 | 未搬 | 幂等校正（无装备事件 → 需调度器） |
@@ -161,3 +161,103 @@
   - `tools/test_c4ef.lua` 的时钟桩改成按 `30 × fps` 推进，并新增 60 fps 用例（11 秒不到期 / 12 秒到期还原二型）——
     若仍写死 1000，这条会在 11 秒前就还原、用例失败。断言 125 → **127 条**，两运行时 0 failure、输出一致。
   - 仍待进游戏确认：60 fps 下七型的实际持续时间与 120 秒硬上限。
+- 2026-12-13 修「不发武器」：`KitOf` 的 `Kit()` 参数用了显示名 `JediA`，不是 KIT.IDS 符号。
+  - 根因：`ADD_KIT ~c4JediA~` 在 KIT.IDS 里写的是 `c4JediA`，`Kit()` 只认这个符号；`Kit(Myself,JediA)`
+    连 ni 编译都过不了（`[JediA] not found in KIT.IDS`）。触发器求值失败 → `KitOf` 恒返回 nil →
+    `C4EF_SyncSprite` 把所有队伍成员当「不是光剑宗派」→ `StripStray` 收剑、且永远不发。
+    该写法是 v5.0（`6075a08`）改用 EEex 触发器求值时引入的，v4.x 的 BCS 一直写的是 `c4JediA`。
+  - 改法：`C4EF_KITS` 改成 `{ 显示名, IDS 符号 }` 两列（`c4JediA…`），`KitOf` 拼串用第二列、返回显示名，
+    下游 `C4EF_SABRES` / `IsJediKit` / `StyleMenuFor` / `MsgSet` 的判断不受影响。
+  - 连带影响（同一个 nil，v5.0 里所有按宗派分派的分支都是死的）：光剑给/补、剑式菜单对账、
+    HLA 登记与补发（`C4EF_SyncHLA`，含 706 光环；所以「原力武装」这类高阶技能掉了不会补回）、
+    侵蚀度增减（`ErosionAdd`）与读档 clamp（`C4EF_SyncErosion` 会把绝地的侵蚀值当非侵蚀宗派清 0）、
+    七型武装与还原（`C4EFJS0` / `C4EF_SyncForm7`）——七型会变成戴上就永不还原。
+    HLA 的安装产物本身没问题：`AP_C4EF<n>W` = 177（`C4EF<n>Y.EFF` 写 `c4EF_Learned_<n>`）+ 171 真能力，
+    `c4ef<n>Z` 只补 171，变量名与 Lua 的 `c4EF_Learned_<n>` 一致。
+  - `tools/test_c4ef.lua` 的桩改成按 KIT.IDS 符号查表、未知符号直接 `error`（原先 `kit == sp.kit` 会替真实环境兜住），
+    并加一条「第二列是 IDS 符号」断言。断言 127 → **128 条**，两运行时 0 failure、输出一致；
+    用旧版 `M_C4EF.lua` 跑这份桩会挂掉 70 余条，可当回归探针。
+  - 仍待进游戏确认：装好后光剑能发、能补、换宗派能换。
+- 2026-12-13 修「一次性升很多级后高阶技能丢失」（用户实测：原力武装 604 / 原力英勇 605 消失，
+  读档才回来；并行触发过原力光明 601 / 原力启迪 603）：
+  - `AddKit` 按 IESDP 会「移除上一宗派的全部能力」，而爆发升级会连着触发 B→C（601）、C→D（603）
+    两次转职，抹得最狠。
+  - 补发只挂在两处：读档、`c4efId*` 的 `402 → C4EFJJ`。`kit_upgrade.baf` 里是
+    `ActionOverride(Player, AddKit(...))` 紧跟 `ReallyForceSpellRES("c4efIdN", Player)`——
+    后者是鸟当场执行的，前者进玩家的动作队列，**402 可能比 AddKit 先跑到**（看到旧宗派就什么都不补），
+    错过这次后每秒 `c4efSabF` 只跑 `SyncSprite` + `SyncForm7`，不含 HLA，于是要等下次读档。
+  - 改法：`C4EFSYNC`（每秒 `c4efSabF` 的 402）里加 `C4EF_SyncHLA`，让 HLA 对账自愈。
+  - `tools/test_c4ef.lua` 新增：每秒巡检补 604/605、都在时不动、错宗派不抢跑。
+    断言 128 → **135 条**，两运行时 0 failure、输出一致。
+  - 仍未进游戏实测。侵蚀度同批未变（用户尚未专门测试；链路已核对：27 个技能都带 `C4EFER*` 402）。
+- **2026-12-13（同日，纠正上一条的两处判断）** 装好实测后：604/605 回来了，但特技栏多出
+  「原力光明 / 原力启迪」，而且切换剑式用一次就没了。
+  - **601/603/701 不是「被 AddKit 抹掉的法术」**：HLA 表里它们是 `AP_` 前缀 = 强化时
+    **当场把法术施放在角色身上**（`AP_` 与 `GA_` 的区别见 IESDP 的 kit ability 表说明，
+    `GA_` 才是发到书里）；效果是永久 187 写在 local 上，法术本身从不进法术书 —— 它们没有
+    可用的主动效果，只是转职解锁标记。上一条用 `171` 补书，等于给特技栏塞了两个点了没反应的按钮。
+    改法：删掉 601/603/701 的 `171` 补发；已经误入书里的副本用 `172`（一次性，`durationType=0`）
+    收掉。标记 local 本来就在身上（永久效果，`AddKit` 清不掉），不需要重放。
+  - **切换剑式菜单是「一日一次」的先天能力**：点开选择菜单就用完，按钮从特技栏消失，但法术仍在书里。
+    v4.4 脚本块用的是 `!HaveSpellRES(...)`（已记忆**且可用**），v5.0 迁移时写成了
+    `HaveKnownSpellRES`（只要书里有就算）→ 用完永远判成「还在」，于是切一次就再也不发。
+  - 改法：`C4EF_SyncStyleMenu` 的补发判据改成 `HaveSpellRES`；`C4EFSYNC`（每秒 `c4efSabF`）
+    再加一次剑式菜单对账，用完 1 秒内自动重发（`c4efJj<n>R` = 172 清 7 个 + 171 只发第 n 型）。
+  - `tools/test_c4ef.lua`：「书里有但已用完 → 重发」「还能点就不动」「七型菜单可用不动」
+    「每秒巡检补菜单」「误入书里的 601/603 用 172 收掉」「标记不再 171」。
+    断言 135 → **140 条**，两运行时 0 failure、输出一致。
+  - 已部署 `override\M_C4EF.lua` 与游戏目录 `c4EternalForce\lua\M_C4EF.lua`（`fc` 一致）。仍未进游戏实测。
+- 2026-12-14 两处显示问题（用户实测：剑式菜单顺序乱；侵蚀度数字对但头像没图标）：
+  - **菜单顺序**：`opcode 214`（Select Spell）按**法术名称文本**排序，不是按 2DA 行序。中文数字的
+    码位是 一(4E00) 七(4E03) 三(4E09) 二(4E8C) 五(4E94) 六(516D) 四(56DB) → 实际显示 1,7,3,2,5,6,4。
+    2DA 行序（`c4efJj1..7.2da`）和 name strref（108355…108379 递增）本来就是对的，改不动排序。
+    改法：`styles.tra` 的 @2011..@2017 名称前加 ASCII 序号（`1 一型剑式`…），0x31–0x37 递增。
+  - **侵蚀图标不显示**：① `c4efEI*` 里 29 条 `240`（摘图标）写成了 `timing=9` 永久效果，会作为永久效果
+    留在身上、和 `142` 抢同一个 id；② `c4efIcon.bam` 是 13×13、中心 (0,13)，而本工作区能正常显示的
+    头像图标（Hunyuan_Monk 的 `c4mkbd1d`）是 32×32、中心 (16,16)。
+    改法：`240` 改 `timing=0`，克隆生成 `142` 时显式 `timing=9`；`c4efIcon.bam` 重做成 32×32、
+    center=(16,16)（原 13×13 图案最近邻放大 2 倍居中）。已直接替换 override 里的 BAM 并把已装的
+    `c4efEI0..29.spl` 的 `240` 就地改成 timing 0（870 条），不重装也能测；重装则走修好的 `protrait_icon.tpa`。
+  - 仍未进游戏实测。
+- 2026-12-14（同日，图标终于显示）**`142` 的 id 是按 `statdesc.2da` 行位查的**：
+  - 本机 `statdesc.2da` 被别的 mod 在 204..214 插了一批行、后面又追加了 204..206，行位比 id 多 11；
+    我们追加的行标签写 207..235、实际落在第 218..246 行，`142=207` 指到的不是我们那行 → 永远不显示
+    （诊断时换原版 id 55 能显示，因为 55 的行位正好对得上）。
+  - 改法：`cd_new_portrait_icon` 的 id 从「最后一行 id+1」改成 **当前行数**（id == 行号）；
+    已装产物手工把标签改成 218..246 并同步 30 个 `c4efEI*.spl`；`protrait_icon` 末尾加自检
+    `PRINT ~[c4efIcon] statdesc 第 N 行 -> id M~`（不等则 `WARN`）。
+  - **顺序无关性**：id 是安装那一刻按实际行数算的，`statdesc` 行标签 / `240` / `142` 三处同源，
+    前面装多少 mod、插多少行都会重算。唯一会坏的情况是「我们装完之后又有人往我们前面插行」
+    （追加不受影响），所以建议永恒原力排在安装顺序最后；插过 mod 之后重装一次即可。
+- 2026-12-14（同日，图标改 5 档 + 消息栏报数）用户问「一下子占 29 行是不是太脆弱、前面的 mod 多了会不会不够」：
+  - **先纠正前提**：IESDP 没有「statdesc 最多 255 个 id」这一条；255 是 `STATES.BAM` 的 sequence 范围
+    （EE 里 `0–190` 从 sequence `65–255` 取，再往上必须自己加 `statdesc` 行）。EEex 里三处存储都是 int
+    （`CPortraitIcon{int icon; int frame; CVidCell bam}`、精灵的 `m_nPortraitIcons`/`m_pPortraitIcons`、
+    效果 `param2`），看不出字节截断——但 >255 没实测，不替引擎担保。
+  - **但 29 行确实过分**：`statdesc.2da` 是所有 mod 共享的表，本机装完别的东西已经到第 217 行，
+    再加 29 行就到 246，后面的 mod 只剩个位数位子。而且 `142` 的 id 按**行号**取图，
+    离表尾越近越容易被「往前面插行」的 mod 弄歪。
+  - 改法：**图标只做 5 档**（1-5 / 6-10 / 11-15 / 16-20 / 21+，0 = 不显示），
+    精确值改由 `SayErosion` 在每次变化时打到消息栏：「名字：侵蚀度上升 2（当前 7）」。
+    `tools/make_c4ef_icon.py` 生成 5 帧 32×32 的计量表 BAM（亮起几条 = 第几档，颜色黄→橙→红→深红→紫红），
+    `protrait_icon.tpa` 只追加 5 行，末尾自检的基准行改成 `COUNT_2DA_ROWS - 5`。
+  - 播报走原版消息通道 `CMessageDisplayText`（`m_name`/`m_text` 是 **CString**，能放运行时拼的
+    数字，名字还带角色配色），构造写法抄 `bg-eeex-buffbot` 的 `BfBotCor.lua`：
+    `EEex_RunWithStackManager` 造 CString、`msg:Construct(sprite.m_sName, csText, nameColor, 0xBED7D7, -1, id, id)`、
+    `m_overHead = 0` 后 `m_cMessageHandler:AddMessage`。整段包在 `pcall` 里，EEex 版本不带这些函数
+    （或构造失败）就退回 `Infinity_DisplayString` 拼「名字：正文」。
+    不用 `EEex_Sprite_DisplayTextRef`：那个走 `CMessageDisplayTextRef`，`m_text` 是 strref。
+  - 值没变就不播报（0 再 -1、30 再 +5），否则会出现「侵蚀度上升 0」。
+  - 顺手去掉 `c4efEI*` 里那条 `177 → c4efEIn.eff → 187`：Lua 施放前已经用
+    `EEex_Sprite_SetLocalInt` 写了同一个 `c4EF_Erosion_Icon`，永久 177 只是每 tick 重放一次、
+    还随每次施法累积（老档 177 会一直往效果表里堆）。现在 `c4efEI<n>` 只剩「5 条 240 + 1 条 142」。
+  - 两处 WeiDU 语法坑（都是这次安装期才炸出来的，详见 `weidu-eeex-pitfalls.md`）：
+    `COPY_EXISTING` 块里把 `PRINT`/`WARN` 写成了动作语句 → 后面的 `PATCH_IF` 报
+    `Parse error (state 923) at PATCH_IF`，改 `PATCH_PRINT`/`PATCH_WARN`；patch 作用域里
+    `~icon%t%~` 不替换变量（`cannot convert icon%t% … to an integer`），改成 `parameter2=icon1..icon5` 字面量。
+  - 验证方式改进：在 `.qwen/tmp/pc/` 搭了个最小游戏目录（`chitin.key` + `lang/zh_CN/dialog.tlk` +
+    `weidu.conf` + `override/statdesc.2da`），拿 `setup-test.exe` 真装这一段组件——产物是
+    statdesc 5 行 `218..222` + `c4efEI0..5.spl`（`240` p2 = 218..222 timing 0，`142` p2 = 218..222 timing 9），
+    自检行 `[c4efIcon] statdesc 第 218 行 -> id 218（…占 id 218..222）`，无 `WARN`。
+  - `tools/test_c4ef.lua` 第 11 节重写：跨档换图标 / 同档只播报 / 边界不播报 / 第 5 档边界 /
+    四连加按档换图标 / 没有消息通道时退回纯文本，断言 140 → **152**，两运行时 0 failure、输出一致。

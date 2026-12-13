@@ -921,8 +921,10 @@ DEFINE_ACTION_FUNCTION cd_new_portrait_icon
 
   COPY_EXISTING ~statdesc.2da~ ~override~
     COUNT_2DA_ROWS 3 count
-    READ_2DA_ENTRY (count - 1) 0 3 icon
-    SET icon += 1
+    //新行会落在第 count 行（0 基），所以 id 必须写 count —— 不能写「最后一行 id + 1」：
+    //别的 mod 可能插入过行、或追加过与行位不一致的 id（本机就见过 204..214 之后又追加
+    //204..206），引擎按行位取图时只有「id = 行号」能对上。
+    SET icon = count
 
   APPEND ~statdesc.2da~ ~%icon% %string% %bam_file%~
 

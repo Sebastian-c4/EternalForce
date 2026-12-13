@@ -24,8 +24,8 @@ DEFINE_ACTION_FUNCTION install_kits BEGIN
 	// 被动
 	LAF run STR_VAR file=passive file_loc=lib tra=items END
 
-	/* 侵蚀度设置和显示 */
-	LAF run STR_VAR file=protrait_icon file_loc=lib tra=skills END
+	/* 侵蚀度设置和显示（图标档位与消息栏播报的字符串都在 items.tra） */
+	LAF run STR_VAR file=protrait_icon file_loc=lib tra=items END
 	
 	/* 装备和剑术专攻 */
 	LAF run STR_VAR file=armor_and_sabre file_loc=lib tra=items END

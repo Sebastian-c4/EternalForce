@@ -22,7 +22,19 @@ end
 -- 宗派顺序必须与 lib/sabre_checks.tph 里
 --   ACTION_FOR_EACH kit0 IN JediA JediB JediC JediD SithA SithB
 -- 完全一致（标识法术 c4efId1..6 按这个顺序生成）
-C4EF_KITS = { "JediA", "JediB", "JediC", "JediD", "SithA", "SithB" }
+--
+-- 每项是 { 显示名, KIT.IDS 符号 }。第二列不能省：ADD_KIT 在 KIT.IDS 里写的是
+-- c4JediA…（带 c4 前缀），而 Kit() 触发器只认 IDS 符号 —— 传 "JediA" 连 ni 编译都过不了
+-- （[JediA] not found in KIT.IDS）。求值失败时 KitOf 恒返回 nil，C4EF_SyncSprite 就会把
+-- 队伍成员都当成「不是光剑宗派」，于是剥剑、不发剑。
+C4EF_KITS = {
+	{ "JediA", "c4JediA" },
+	{ "JediB", "c4JediB" },
+	{ "JediC", "c4JediC" },
+	{ "JediD", "c4JediD" },
+	{ "SithA", "c4SithA" },
+	{ "SithB", "c4SithB" },
+}
 
 -- 与 lib/_always.tph 的 sabre_check 数组一一对应：{ 武器, 宗派1, 宗派2, 专攻值 }
 C4EF_SABRES = {
@@ -81,6 +93,21 @@ local function Apply(sp, opcode, res)
 	return ok
 end
 
+-- 一次性效果（timing 0）：172 这种「摘法术」的效果若按永久挂着，会每 tick 重复执行
+local function ApplyOnce(sp, opcode, res)
+	if not sp then return false end
+	local ok = pcall(EEex_GameObject_ApplyEffect, sp, {
+		effectID = opcode,
+		targetType = 1,
+		res = res,
+		durationType = 0,
+	})
+	if not ok then
+		C4EF_Dbg("apply " .. tostring(opcode) .. " " .. tostring(res) .. " failed")
+	end
+	return ok
+end
+
 -- 移除身上所有光剑（112 背包 + 123 已装备）
 function C4EF_Strip(sp)
 	for i = 1, #C4EF_SABRES do
@@ -117,8 +144,8 @@ local function KitOf(sp)
 	if C4EF_HAS_TRIGGER_EVAL then
 		for i = 1, #kits do
 			local ok, res = pcall(EEex_Trigger_EvalConditionalStringAsAIBase,
-				"Kit(Myself," .. kits[i] .. ")", sp)
-			if ok and res then return i, kits[i] end
+				"Kit(Myself," .. kits[i][2] .. ")", sp)
+			if ok and res then return i, kits[i][1] end
 		end
 		return nil   -- 探到「不是这 6 个宗派」就是真的不是，不要退回变量
 	end
@@ -126,7 +153,7 @@ local function KitOf(sp)
 	-- 兜底：EEex 太老、没有触发器求值时，退回变量
 	local idx = EEex_Sprite_GetLocalInt(sp, "c4EF_CurrentKit")
 	if not idx or idx < 1 or idx > #kits then return nil end
-	return idx, kits[idx]
+	return idx, kits[idx][1]
 end
 
 -- 日志里用来区分是哪个角色（同一个坐标刷多条时能看出来是不是同一个 sprite）
@@ -193,8 +220,25 @@ local function AnyStyleMenu(sp)
 	return false
 end
 
--- 剑式菜单对账：换宗派（c4efId* 上的 402）与读档都走这里。
--- 每支 c4efJj<n>R = 清空全部 7 个菜单 + 只发第 n 型；已经是对的那一型就不重复施放。
+-- 「法术还在书里」不等于「还能点」：切换剑式菜单是一日一次的先天能力，点开一次就用完，
+-- 按钮会从特技栏消失（法术本身仍在书里）。所以判断要不要补发必须用 HaveSpellRES
+-- （已记忆且可用），用 HaveKnownSpellRES 会永远认为「还在」→ 切一次就再也不给。
+local function CanCastSpell(sp, res)
+	return HasTrigger(sp, 'HaveSpellRES("' .. res .. '")')
+end
+
+-- 强制重发当前等级档的菜单（c4efJj<n>R = 摘掉全部 7 个 + 只发第 n 型）
+local function GrantStyleMenu(sp)
+	local _, kitName = KitOf(sp)
+	if not kitName then return false end
+	local n = StyleMenuFor(sp, kitName)
+	if n == 0 then return false end
+	Cast(sp, "c4efJj" .. n .. "R")
+	return true
+end
+
+-- 剑式菜单对账：换宗派（c4efId* 上的 402）、读档、每秒 c4efSabF 巡检都走这里。
+-- 每支 c4efJj<n>R = 清空全部 7 个菜单 + 只发第 n 型；已经是对的那一型且还能点就不重复施放。
 function C4EF_SyncStyleMenu(sp)
 	if not IsParty(sp) then return false end
 	local _, kitName = KitOf(sp)
@@ -205,8 +249,9 @@ function C4EF_SyncStyleMenu(sp)
 		if AnyStyleMenu(sp) then Cast(sp, "c4efJj0R") end
 		return true
 	end
-	if not HasKnownSpell(sp, "c4efJj" .. n .. "0") then
-		Cast(sp, "c4efJj" .. n .. "R")
+	local res = "c4efJj" .. n .. "0"
+	if not HasKnownSpell(sp, res) or not CanCastSpell(sp, res) then
+		GrantStyleMenu(sp)
 	end
 	return true
 end
@@ -214,6 +259,14 @@ end
 -- HLA 对账：6xx 只对绝地大师（C/D），7xx 只对西斯大君（B）
 local C4EF_HLA = { 602, 604, 605, 606, 702, 703, 704, 705, 707 }
 local C4EF_HLA_REAL = { [606] = "606A", [707] = "707A" }
+
+-- 601 原力光明 / 603 原力启迪 / 701 原力黑暗：HLA 表里是 AP_ 前缀 = 强化时「当场把法术
+-- 施放在角色身上」，效果是永久 187 写在 local 上，法术本身不进法术书 —— 它们没有可用的
+-- 主动效果，只是转职的解锁标记。
+--
+-- 所以千万不要用 171 往书里塞（特技栏会多出「点了没反应」的按钮）；误入法术书的副本
+-- 只能 172 收掉。标记效果（local）本来就在身上，AddKit 也清不掉，不需要重放。
+local C4EF_HLA_MARKS = { "601", "603", "701" }
 
 function C4EF_SyncHLA(sp)
 	if not IsParty(sp) then return false end
@@ -235,6 +288,12 @@ function C4EF_SyncHLA(sp)
 				Cast(sp, "c4ef" .. n .. "Y")     -- 学会但没登记 → 登记
 			end
 		end
+	end
+
+	-- 601/603/701：解锁标记，靠 AP_ 当场施放写入 local；法术不该在书里
+	for i = 1, #C4EF_HLA_MARKS do
+		local res = "c4ef" .. C4EF_HLA_MARKS[i]
+		if HasKnownSpell(sp, res) then ApplyOnce(sp, 172, res) end
 	end
 
 	-- 706 自带登记；这里只处理「登记过但光环效果没了」
@@ -373,7 +432,7 @@ function C4EF_SyncSprite(sp)
 end
 
 --------------------------------------------------
--- 侵蚀度（0..30；头像图标只有 1..29）
+-- 侵蚀度（0..30；头像图标只按 5 档显示）
 --------------------------------------------------
 -- 旧实现：技能里挂永久 177 → 309 Increment。op177 按 duration 留在身上，
 -- 引擎每 tick 重新解码 EFF，于是侵蚀度每秒涨好几次、一路冲过 29；
@@ -381,8 +440,21 @@ end
 -- 现在技能里的 402 回调是唯一写入口，数值每次施法只变一次。
 local EROSION_VAR = "c4EF_Erosion_Stat"
 local EROSION_ICON_VAR = "c4EF_Erosion_Icon"
-local EROSION_ICON_MAX = 29    -- c4efEI1..29 只做了 29 个图标
+local EROSION_MAX = 29         -- 读档时的钳位（30 是堕落线，运行时能到 30）
 local EROSION_FALL = 30        -- alignment_change.baf 的堕落阈值（不能钳在 29，否则永远堕落不了）
+
+-- 图标只做 5 档：statdesc.2da 是所有 mod 共享的表，`142` 的 id 还按行号取图，
+-- 我们一家占 29 行会把后面的 mod 挤掉（见 lib/protrait_icon.tpa）。
+-- 精确数值改由 SayErosion 在每次变化时打到消息栏，图标只表示「现在有多严重」。
+local EROSION_TIERS = { 5, 10, 15, 20 }   -- 1-5 / 6-10 / 11-15 / 16-20 / 21以上
+
+local function ErosionTier(v)
+	if v <= 0 then return 0 end
+	for i = 1, #EROSION_TIERS do
+		if v <= EROSION_TIERS[i] then return i end
+	end
+	return #EROSION_TIERS + 1
+end
 
 -- 老档身上遗留的「递增泵」：永久 177 的 resource 就是这些 EFF
 local EROSION_PUMPS = {
@@ -398,11 +470,66 @@ local function StripByRes(sp, res)
 	})
 end
 
--- v 已钳好；只在与变量记录不同的时候才施放（c4efEI0 清空，c4efEI1..29 显示）
+-- 消息栏播报：「名字：侵蚀度上升 2（当前 7）」
+-- 三段固定文字是 tlk 里的 strref（C4EFStr.lua 的表），名字与数字在 Lua 里拼。
+--
+-- 走原版消息通道 CMessageDisplayText：它的 m_name / m_text 是 **CString**（不是 strref），
+-- 所以能放运行时拼出来的数字，名字还带角色配色，看起来和原生提示一样。
+-- （EEex_Sprite_DisplayTextRef 用的是 CMessageDisplayTextRef，m_text 是 strref，做不到；
+--   Infinity_DisplayString 能显示但只是纯文本行，没有「谁：」的格式。）
+-- 构造写法抄 bg-eeex-buffbot 的 BfBotCor.lua（那边已实测 v1.3.1 可用）：
+-- CString 由 EEex_RunWithStackManager 在栈上造，名字直接传 sprite.m_sName。
+local MSG_TEXT_COLOR = 0xBED7D7   -- 与 EEex_Sprite_DisplayTextRef 默认文字色一致
+
+local function SayNamed(sp, text)
+	if not (EEex_NewUD and EEex_RunWithStackManager) then return false end
+	if not (EngineGlobals and EngineGlobals.g_pBaldurChitin) then return false end
+	local handler = EngineGlobals.g_pBaldurChitin.m_cMessageHandler
+	if not handler then return false end
+	local ok = pcall(function()
+		local id = sp.m_id
+		local nameColor = CVidPalette.RANGE_COLORS:get(sp.m_baseStats.m_colors:get(2))
+		local msg = EEex_NewUD("CMessageDisplayText")
+		EEex_RunWithStackManager({
+			{ name = "text", struct = "CString", constructor = { args = { text } } },
+		}, function(manager)
+			msg:Construct(sp.m_sName, manager:getUD("text"),
+				nameColor, MSG_TEXT_COLOR, -1, id, id)
+		end)
+		msg.m_overHead = 0   -- 0 = 进消息栏（1 = 悬浮在角色头上）
+		handler:AddMessage(msg, false)
+	end)
+	return ok
+end
+
+local function SayErosion(sp, delta, v)
+	local t = C4EF_MSG_EROSION
+	if not t or not Infinity_FetchString then return end
+	local function word(ref)
+		local ok, s = pcall(Infinity_FetchString, ref)
+		if ok and type(s) == "string" then return s end
+		return nil
+	end
+	local verb = word((delta > 0) and t.up or t.down)
+	local now = word(t.now)
+	if not verb or not now then return end
+	local d = delta
+	if d < 0 then d = -d end
+	local line = verb .. " " .. tostring(d) .. "（" .. now .. " " .. tostring(v) .. "）"
+
+	-- 先试原版消息通道；EEex 版本不带这些函数时退回纯文本行（名字自己拼）
+	if SayNamed(sp, line) then return end
+	local name = "?"
+	if EEex_Sprite_GetName then
+		local ok, n = pcall(EEex_Sprite_GetName, sp)
+		if ok and type(n) == "string" and n ~= "" then name = n end
+	end
+	pcall(Infinity_DisplayString, name .. "：" .. line)
+end
+
+-- 只在与变量记录不同的时候才施放（c4efEI0 清空，c4efEI1..5 表示 5 档）
 local function RefreshErosionIcon(sp, v)
-	local want = v
-	if want < 0 then want = 0 end
-	if want > EROSION_ICON_MAX then want = EROSION_ICON_MAX end
+	local want = ErosionTier(v)
 	if EEex_Sprite_GetLocalInt(sp, EROSION_ICON_VAR) == want then return end
 	Cast(sp, "c4efEI" .. want)
 	EEex_Sprite_SetLocalInt(sp, EROSION_ICON_VAR, want)
@@ -415,15 +542,22 @@ local function IsErosionKit(sp)
 	return idx ~= nil and idx <= 4
 end
 
--- 运行期增量：0..30（30 留给堕落判定，图标仍显示 29）
+-- 运行期增量：0..30（30 留给堕落判定；图标按 5 档取，精确值走消息栏）
 local function ErosionAdd(sp, delta)
 	if not IsParty(sp) then return false end
 	if not IsErosionKit(sp) then return false end
-	local v = EEex_Sprite_GetLocalInt(sp, EROSION_VAR) + delta
+	local old = EEex_Sprite_GetLocalInt(sp, EROSION_VAR)
+	local v = old + delta
 	if v < 0 then v = 0 end
 	if v > EROSION_FALL then v = EROSION_FALL end
+	if v == old then
+		-- 已经贴在 0 / 30 上：不写值、不播报（否则「侵蚀度上升 0」会刷屏）
+		C4EF_Dbg("erosion " .. tostring(delta) .. " -> " .. tostring(v) .. "（已到边界） [uuid=" .. Uid(sp) .. "]")
+		return true
+	end
 	EEex_Sprite_SetLocalInt(sp, EROSION_VAR, v)
 	RefreshErosionIcon(sp, v)
+	SayErosion(sp, v - old, v)
 	C4EF_Dbg("erosion " .. tostring(delta) .. " -> " .. tostring(v) .. " [uuid=" .. Uid(sp) .. "]")
 	return true
 end
@@ -442,7 +576,7 @@ function C4EF_SyncErosion(sp)
 
 	local v = EEex_Sprite_GetLocalInt(sp, EROSION_VAR)
 	if v < 0 then v = 0 end
-	if v > EROSION_ICON_MAX then v = EROSION_ICON_MAX end
+	if v > EROSION_MAX then v = EROSION_MAX end
 	EEex_Sprite_SetLocalInt(sp, EROSION_VAR, v)
 	RefreshErosionIcon(sp, v)
 	return true
@@ -558,13 +692,20 @@ function C4EF_SyncForm7(sp, fromLoad)
 end
 
 -- 402 回调（函数名必须 ≤8 字符且全大写）
--- C4EFSYNC：宗派标识法术、专攻/精通法术、巡检法术 c4efSabF → 光剑同步
+-- C4EFSYNC：宗派标识法术、专攻/精通法术、巡检法术 c4efSabF → 光剑同步 + 七型 + 剑式菜单 + HLA 对账
 -- C4EFJJ  ：宗派标识法术 c4efId1..6 → 剑式切换菜单对账
 -- C4EFER* ：侵蚀度增量/归零（安装期按 erosion_value 挂到各技能上）
+--
+-- HLA 也放进每秒巡检：AddKit 会抹掉上一宗派发放的 HLA，而 kit_upgrade 的
+-- ActionOverride(AddKit) 排在玩家动作队列上、紧随其后的 c4efIdN 是鸟当场执行的，
+-- 402 可能比 AddKit 先跑到（看到旧宗派就什么都不补）。只靠 402 会漏，靠读档又太晚。
+-- 剑式菜单同理：点一次就用完（一日一次），不靠巡检的话切一次就再也切不了。
 function C4EFSYNC(op402, sprite)
 	if not sprite then return end
 	C4EF_SyncSprite(sprite)
 	C4EF_SyncForm7(sprite)
+	C4EF_SyncStyleMenu(sprite)
+	C4EF_SyncHLA(sprite)
 end
 
 -- 七型入口/堕落：402 把状态写进 Lua（不再用 177 包装 187）
