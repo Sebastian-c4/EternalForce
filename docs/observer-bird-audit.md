@@ -346,7 +346,7 @@ REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000
 - `C4EF_SyncHLA`：大师/大君时最多 9 个 `HaveKnownSpellRES` + 3 个标记 `HaveKnownSpellRES` + 1 个 `CheckStat`；`C4EF_SyncStyleMenu`：最多 7 个 `HaveKnownSpellRES` + 1 个 `HaveSpellRES`；`C4EF_SyncForm7`：算子触发器 + 读 local。
 - `HasItem` 是**单人**背包+装备（不跨队伍、不查容器），但上述 34×6 次/秒是本 mod 目前最密集的背包扫描。
 
-### 11.5 减负顺位（从收益/代价排序；① 已于 2026-12-16 实装）
+### 11.5 减负顺位（从收益/代价排序；① 已于 2026-12-16 实装，②–⑤ 留待后续版本 / 5.1 不含）
 
 1. ✅ **已实装（2026-12-16）Lua 每秒巡检的全表 `HasItem` 扫描**（`NeedRepair` / `StripStray` 的 32 把循环）。量最大、改起来最独立（纯 Lua，不依赖调度器）：平时只查该有的 ≤2 把；「不该带的」全扫只在 kit/专攻变化或 `NeedSync=1` 时做。非光剑宗派在 `SaberKit=0` 且 `NeedSync≠1` 时直接返回（扫完一次会把旧状态清零，防止每秒重扫）。转交队友的剑在主人补发前由 `StripFromOthers` 从「不该带它的人」身上收掉，不靠巡检。顺带减少每秒几百次字符串拼装+触发器求值。实现与测试见 `eeex-refactor-plan.md` §9 的 2026-12-16 第二条。
 2. **`See(NearestEnemyOf())` 每 tick 3 次/鸟**（`see_enemy` + `styles_abilities` 四/五型开启）。38 段里唯一遍历区域生物的查询；`see_enemy` 已经在见敌时设 1 轮的 `c4EF_EnemyEncountedTimer`，四/五型开启可复用它/另设状态变量避免重复 `NearestEnemyOf`，等 38 段搬进 Lua 后统一成一次判定即可。实际耗时未实测（需要 profile）。

@@ -8,9 +8,8 @@ if EEex_Active == false then return end
 -- 提示文本的 strref 表（安装期由 lib/script.tpa 生成）；找不到文件就静默不提提示
 if Infinity_DoFile then pcall(Infinity_DoFile, "C4EFStr") end
 
--- 调试开关：消息栏 + 控制台打 [C4EF] 面包屑
--- TODO(发布前)：改成 false —— 现在留着 true 方便进游戏核对同步日志
-C4EF_DEBUG = true
+-- 调试开关：true 时消息栏 + 控制台打 [C4EF] 面包屑（发布默认关闭）
+C4EF_DEBUG = false
 
 function C4EF_Dbg(msg)
 	if not C4EF_DEBUG then return end

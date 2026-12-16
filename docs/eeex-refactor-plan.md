@@ -3,6 +3,7 @@
 > 目标：把"靠全局/观察者脚本轮询"的机制搬进 Lua，让 BCS 侧只剩薄入口。
 > 本文是方案 + 进度台帐；分组的逐块审计见同目录 `observer-bird-audit.md`，踩坑细节见 `weidu-eeex-pitfalls.md`。
 > 基线：**v5.1**（2026-12-16，EEex 硬依赖）。旧基线 v5.0（`6075a08`）与 v4.5 的数字保留在 §9 变更记录里做对照。
+> **v5.1 收口（2026-12-16）**：本版先做到这里。剩余 38 段观察者脚本（阶段 2 / 6b / 7）与减负顺位 ②–⑤ 不在 5.1 范围内，留待后续版本。
 
 ## 1 为什么改
 
@@ -65,14 +66,14 @@
 | 阶段 | 内容 | 块数变化 | 状态 |
 |---|---|---|---|
 | 1 | 光剑给/收 → Lua | −157（160→3） | ✅ |
-| 2 | `sabre_check_both` + `armor_check` + 帽子：并入 `M_C4EF.lua` | −15 | 待做（需调度器或事件） |
+| 2 | `sabre_check_both` + `armor_check` + 帽子：并入 `M_C4EF.lua` | −15 | 待做（需调度器或事件；5.1 不含） |
 | 3 | `skills_HLA` → AP_ 包装 + 读档/换宗派对账 | −19 | ✅ |
 | 4 | `styles` 前半（菜单发放）→ CLAB + 402 | −8 | ✅ |
 | 5 | 七型：入场去重 60→9 | −45 | ✅ |
 | 6a | 侵蚀图标 → 402 记账（Lua 单写者）+ 删 31 块轮询 | −31（31→0） | ✅ |
-| 6b | `styles_abilities` + `kit_upgrade` + `alignment_change` | −19 | 待做（前提：先选定调度器） |
+| 6b | `styles_abilities` + `kit_upgrade` + `alignment_change` | −19 | 待做（前提：先选定调度器；5.1 不含） |
 | 6c | 七型状态机整体搬 Lua（9 启动 + 6 还原 + 1 兜底） | −16（57→41） | ✅ |
-| 7 | 收尾：删 `create_observer`、`baldur.*.bcs` 生成块、`c4efOBV*`、`C4EF_DEBUG=false` | −剩余 | 待做 |
+| 7 | 收尾：删 `create_observer`、`baldur.*.bcs` 生成块、`c4efOBV*`（`C4EF_DEBUG=false` 已于 2026-12-16 关闭） | −剩余 | 待做（5.1 不含） |
 
 ## 7 每阶段的完成判据
 
@@ -83,8 +84,8 @@
 
 ## 8 待确认 / 未决
 
-- **调度器选型**：候选收窄为 `EEex_Opcode_AddListsResolvedListener` 与 `EEex_AIBase_AddScriptingObjectUpdatedListener`，
-  两者的触发频率（含暂停时是否停）都未实测；不实测就没法动剩余 41 段（侵蚀与七型已搬走）。
+- **调度器选型（5.1 留待后续）**：候选收窄为 `EEex_Opcode_AddListsResolvedListener` 与 `EEex_AIBase_AddScriptingObjectUpdatedListener`，
+  两者的触发频率（含暂停时是否停）都未实测；不实测就没法动剩余 38 段待迁块（41 段/只里有 3 段是 `sabre_fixup` 薄入口；侵蚀与七型已搬走）。
   `.menu` tick 已排除——它是 UI 渲染路径驱动的，只在菜单在栈上且活动界面匹配时求值，不能当后台调度器（见 `observer-bird-audit.md` §10.1）。
 - **减负顺位（2026-12-16 评估）**：38 段里没有 `PartyHasItem`（物品类只有只查装备槽的 `HasItemEquiped*`）；
   每 tick 最重的是 3 次 `See(NearestEnemyOf())`，`AddKit` 重但低频；真正的背包扫描在 Lua 每秒巡检
@@ -290,4 +291,6 @@
     收 stray / NeedSync 扫一次即清 / 换宗派全表 / 整条巡检两人合计 2 次 / 转交给非光剑宗派队友时回收且不误收同宗派队友）；
     6b/6c 的状态变量改成与现状不符（换专攻后 `SaberProf` 还是旧值、6c 用 `NeedSync=1`）。
     断言 152 → **177**，两运行时 0 failure、输出一致。
-- 2026-12-16 **v5.1**：`c4EternalForce.tp2` 的 `VERSION ~v5.1~`、`c4EternalForceVer=510`（版本标记 `c4EternalForce_version_510.mrk`、被动 local 同步）；README 头部版本改为 5.1 并在更新历史加 5.1 条目（汇总 v5.0 之后的光剑/Lua 同步、侵蚀度 5 档+消息栏播报、七型状态机与帧率换算、HLA/剑式菜单补发与排序、每次巡检背包查询降本）。
+- 2026-12-16 **v5.1 收版**：`c4EternalForce.tp2` 的 `VERSION ~v5.1~`、`c4EternalForceVer=510`（版本标记 `c4EternalForce_version_510.mrk`、被动 local 同步），`package_mod.bat` 的 `mod_version=v5.1`；README 头部版本改为 5.1 并在更新历史加 5.1 条目（汇总 v5.0 之后的光剑/Lua 同步、侵蚀度 5 档+消息栏播报、七型状态机与帧率换算、HLA/剑式菜单补发与排序、每次巡检背包查询降本）。
+  - `M_C4EF.lua` 的 `C4EF_DEBUG` 置 `false`（发布默认关闭，`[C4EF]` 面包屑不再进控制台/消息栏）。
+  - **范围收口**：v5.1 先做到这里 —— 观察者脚本停在 41 段/只（6 只 246；38 段待迁 + 3 段薄入口），阶段 2 / 6b / 7 与 `observer-bird-audit.md` §11 减负顺位 ②–⑤ 留待后续版本；`tools/test_c4ef.lua` 当前 177 条断言、两运行时 0 failure、输出一致。
