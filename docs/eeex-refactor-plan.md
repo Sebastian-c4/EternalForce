@@ -86,6 +86,9 @@
 - **调度器选型**：候选收窄为 `EEex_Opcode_AddListsResolvedListener` 与 `EEex_AIBase_AddScriptingObjectUpdatedListener`，
   两者的触发频率（含暂停时是否停）都未实测；不实测就没法动剩余 41 段（侵蚀与七型已搬走）。
   `.menu` tick 已排除——它是 UI 渲染路径驱动的，只在菜单在栈上且活动界面匹配时求值，不能当后台调度器（见 `observer-bird-audit.md` §10.1）。
+- **减负顺位（2026-12-16 评估）**：38 段里没有 `PartyHasItem`（物品类只有只查装备槽的 `HasItemEquiped*`）；
+  每 tick 最重的是 3 次 `See(NearestEnemyOf())`，`AddKit` 重但低频；真正的背包扫描在 Lua 每秒巡检
+  （`NeedRepair` / `StripStray` 每人每秒最多 34 次 `HasItem`，6 人约 204 次/秒）。完整评估与顺位见 `observer-bird-audit.md` §11。
 - **侵蚀度已改成 Lua 单写者**：技能只挂一条 `402`（`timing=0`），值每次施法只变一次；老档里的永久 `177 → 309` 递增泵在读档时用 `321` 按 res 清掉，>29 的值 clamp 到 29。剩余风险只有「新技能忘了登记进 `erosion_value`」和「402 回调本身不可用」，两者都能在安装产物里查（`ni info` 看 402 的 resource）。
 - **内容侧残留（用户暂缓）**：`58→112` 带物品移除的解除、`319` 宗派物品可用性限制、七型禁切换。
 - **存档兼容**：换机制时顺手改变量名（`c4EF_CurKit`→`c4EF_CurrentKit` 就是这么做的），让旧存档里的持久效果失效。
@@ -261,3 +264,10 @@
     自检行 `[c4efIcon] statdesc 第 218 行 -> id 218（…占 id 218..222）`，无 `WARN`。
   - `tools/test_c4ef.lua` 第 11 节重写：跨档换图标 / 同档只播报 / 边界不播报 / 第 5 档边界 /
     四连加按档换图标 / 没有消息通道时退回纯文本，断言 140 → **152**，两运行时 0 failure、输出一致。
+- 2026-12-16 重操作评估（**未改代码**，详见 `observer-bird-audit.md` §11）：
+  - 38 段里 0 处 `PartyHasItem`（它才扫全队背包+容器）；物品类只剩 `HasItemEquiped`（装备槽）与 `HasItemEquipedReal`（武器槽）。
+  - 每 AI tick 最重的是 3 次 `See(NearestEnemyOf())`/鸟（`see_enemy` + `styles_abilities` 四/五型开启块）；`AddKit` 10 处重但只在转职瞬间；
+    `sabre_check_both` 的 `PauseGame` + `DisplayStringHead` 在半套装备时会每 tick 重放（建议加节流）。
+  - 真正密集的背包扫描在 Lua 每秒巡检：`NeedRepair` / `StripStray` 每人每秒最多 34 次 `HasItem`（6 人 ~204 次/秒，含字符串拼装求值）。
+  - 减负顺位：① Lua 32 把全表扫 → 平时只查目标剑、全表扫只在 kit/专攻变化或 `NeedSync=1`；② `See(NearestEnemyOf())` 去重/并入 Lua 一次判定；
+    ③ `sabre_check_both` 节流；④ `AddKit` 不动；⑤ 其余 O(1) 触发器随整体搬迁获益。

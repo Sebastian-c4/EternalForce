@@ -298,3 +298,57 @@ REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000
 
 先给「1 秒 tick」找一个非 UI 载体（替掉 `sabre_fixup.baf` 那 3 段），再顺着把 38 段逻辑搬进 Lua。
 这样要实测的只剩一个数：候选钩子的触发频率。
+
+---
+
+## 11 重操作评估与减负顺位（2026-12-16）
+
+逐条核对 §10 的 38 段源 baf（含 `_Exists_Timer` 2 段、`choose_prof` 1 段），按「每 AI tick 真的会跑多少次」评估；
+不涉及改代码，只排顺位。
+
+### 11.1 先排除 `PartyHasItem`
+
+**全仓 0 处使用 `PartyHasItem`**。它的语义确实重（IESDP `0x4042`：任一队伍成员的背包，且连带容器/次元袋），
+但 38 段里没有它。物品类触发器只剩两个，都只针对**单个指定角色**：
+
+| 触发器 | 用它的段 | 实际检查范围 |
+|---|---|---|
+| `HasItemEquiped` | `armor_check` 5、`styles_abilities` 2、`styles_switch_skill` 2 | 指定对象的装备槽（不扫背包、不扫容器、不跨队友） |
+| `HasItemEquipedReal` | `sabre_check_both` 8 | 更窄：只查已装备的武器槽 |
+
+### 11.2 每 AI tick 的固定成本（38 段）
+
+按 `AI 更新 ~15 Hz` 估，**6 只鸟每 tick 各把 41 段从头扫一遍**（约 3,700 段评估/秒）——固定成本主要是这个「段数 × 鸟数」，
+而不是某条特别重的触发器。
+
+| 项 | 位置 | 每鸟每 tick | 6 只估算 | 说明 |
+|---|---|---:|---:|---|
+| `See(NearestEnemyOf())` | `see_enemy` 1 + `styles_abilities` 四/五型开启 2 | 最多 3 | ~270 次/秒 | **余下唯一遍历区域生物、算最近敌对 + 可见性判定的查询**。四/五型开启块里 `Global(...Form4/5...,0)` 排在 `See` 前面，剑式已激活（>0）时短路，平时（=0）每 tick 都求值 |
+| `HasItemEquiped*` | `sabre_check_both` 16 次（8×2）+ `armor_check` 5 + `styles_abilities` 2 + `styles_switch_skill` 2 | ≤25 | ≤2,250 次/秒 | 只看装备槽（`Real` 只看武器槽），常数级、便宜；开启块里的 2 次还排在 `See` 之后，会一起被短路 |
+| 其它触发器 | 所有块 | 每块 2–6 个 | — | `Class` / `Kit` / `LevelGT` / 全局与 Local 变量 / `GlobalTimer` / `ReputationGT(String)` 全是 O(1) 读取 |
+| `_Exists_Timer` 2 段 | `create_observer` 内联 | 2 个 `GlobalTimerNotExpired` | — | 只查全局计时器，随鸟一起删，可忽略 |
+
+### 11.3 低频但重的动作（不是每 tick）
+
+| 动作 | 位置 | 频率 | 评估 |
+|---|---|---|---|
+| `AddKit` | `kit_upgrade` 4 + `alignment_change` 6（共 10 处） | 只在转职/堕落/救赎瞬间一次；有 `c4EF_KitChanged_Delay` 3 秒门 + `Wait(1)` + 状态变化本身防重 | 最重的动作（拆上一宗派能力再重建），但不在常规路径上，**不需要优化** |
+| `PauseGame` + `DisplayStringHead` | `sabre_check_both` 8 段 | 单持 C/D 半套时**每 tick 命中并重放**（末尾 `Continue()`） | 副作用大（反复暂停 + 头顶刷字）而不是算得重；暂停时脚本不走，恢复后又来。值得加节流计时器/状态锁 |
+| `StartDialogOverride` | `choose_prof` 1 段 | 6 秒本地计时器节流；只对 `JediA` 且 `prof=0` | 开对话很重，但已限频，属有意保留的兜底 |
+| `ReallyForceSpellRES` | 护甲/帽子/剑式 Z 法术/转职提示等 | 条件命中时一次；法术本身会改状态（生成装备、清零变量），下一 tick 条件即假 | 轻中度；有 `KitChanged_Delay`、计时器兜底的块不会连发 |
+
+### 11.4 真正在扫背包的是 Lua 每秒巡检（不在 38 段内）
+
+每秒 `c4efSabF` → `402 → C4EFSYNC` → 对每个队员：
+
+- `C4EF_SyncSprite` → `NeedRepair`：先查该有的目标剑（≤2 把），再**循环全部 32 把** `C4EF_SABRES` 找「不该带的」→ 每人每秒最多 **34 次 `HasSabre`**（每次现拼字符串调 `EEex_Trigger_EvalConditionalStringAsAIBase("HasItem(...)")`）；6 人约 **204 次/秒**。`StripStray`（非光剑宗派）同样扫 32 把、且不提前 break；`ForceSync` 仅在确实要修时才再扫 32 把 `had`。
+- `C4EF_SyncHLA`：大师/大君时最多 9 个 `HaveKnownSpellRES` + 3 个标记 `HaveKnownSpellRES` + 1 个 `CheckStat`；`C4EF_SyncStyleMenu`：最多 7 个 `HaveKnownSpellRES` + 1 个 `HaveSpellRES`；`C4EF_SyncForm7`：算子触发器 + 读 local。
+- `HasItem` 是**单人**背包+装备（不跨队伍、不查容器），但上述 34×6 次/秒是本 mod 目前最密集的背包扫描。
+
+### 11.5 减负顺位（从收益/代价排序，均未动代码）
+
+1. **Lua 每秒巡检的全表 `HasItem` 扫描**（`NeedRepair` / `StripStray` 的 32 把循环）。量最大、改起来最独立（纯 Lua，不依赖调度器）：平时只查该有的 ≤2 把；「不该带的」全扫只在 kit/专攻变化或 `NeedSync=1` 时做（或保留一个上次结果，失效再扫）。顺带减少每秒几百次字符串拼装+触发器求值。
+2. **`See(NearestEnemyOf())` 每 tick 3 次/鸟**（`see_enemy` + `styles_abilities` 四/五型开启）。38 段里唯一遍历区域生物的查询；`see_enemy` 已经在见敌时设 1 轮的 `c4EF_EnemyEncountedTimer`，四/五型开启可复用它/另设状态变量避免重复 `NearestEnemyOf`，等 38 段搬进 Lua 后统一成一次判定即可。实际耗时未实测（需要 profile）。
+3. **`sabre_check_both` 的 `PauseGame` + `DisplayStringHead` 每 tick 重放**。加节流计时器/状态锁，或搬 Lua 时只在装备变化事件上触发（依赖 §10.2 的载体）。去掉的是「烦」而不是 CPU。
+4. **`AddKit` 10 处**。重但低频且已有 3 秒门，**不专门优化**；调度器选定后随 38 段一起搬。
+5. **其余触发器**（`Class` / `Kit` / `LevelGT` / 全局与 Local / `GlobalTimer` / `HasItemEquiped*`）。O(1)，不单独动；它们的主要收益来自把「41 段 × 6 鸟 × 每 tick」的整体扫描换成 Lua 一次调用。
