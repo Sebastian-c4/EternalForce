@@ -14,7 +14,7 @@
 
 1. **关键形态/等级由 CLAB 写 local**，Lua 读 local 决定行为；混合形态（部分脚本、部分 Lua）可接受。
 2. **1 秒一次的轻量去重可接受**（用于幂等校正，不做重逻辑）。
-3. Lua 必须同时跑 **Lua 5.2.4 与 LuaJIT 2.1**，两边输出逐字节一致（`tools/test_c4ef.lua` 152 条断言）。
+3. Lua 必须同时跑 **Lua 5.2.4 与 LuaJIT 2.1**，两边输出逐字节一致（`tools/test_c4ef.lua` 177 条断言）。
 4. **v5.0 起硬依赖 EEex**：`c4EternalForce.tp2` 有 `REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000`，
    `lib/_always.tph` 的 `c4ef_eeex` 由该判定给出。`c4ef_lua_sabre=0` 的回落分支已不可达（剑式菜单与 HLA 对账的脚本块已删），
    要回落只能用 4.5 版。
@@ -88,7 +88,8 @@
   `.menu` tick 已排除——它是 UI 渲染路径驱动的，只在菜单在栈上且活动界面匹配时求值，不能当后台调度器（见 `observer-bird-audit.md` §10.1）。
 - **减负顺位（2026-12-16 评估）**：38 段里没有 `PartyHasItem`（物品类只有只查装备槽的 `HasItemEquiped*`）；
   每 tick 最重的是 3 次 `See(NearestEnemyOf())`，`AddKit` 重但低频；真正的背包扫描在 Lua 每秒巡检
-  （`NeedRepair` / `StripStray` 每人每秒最多 34 次 `HasItem`，6 人约 204 次/秒）。完整评估与顺位见 `observer-bird-audit.md` §11。
+  （`NeedRepair` / `StripStray` 每人每秒最多 34 次 `HasItem`，6 人约 204 次/秒；顺位 ① 已于 2026-12-16 实装，
+  稳态 Jedi ≤2 次/人、非 Jedi 0 次/人，6 人 ~12 次/秒，见 §9）。完整评估与顺位见 `observer-bird-audit.md` §11。
 - **侵蚀度已改成 Lua 单写者**：技能只挂一条 `402`（`timing=0`），值每次施法只变一次；老档里的永久 `177 → 309` 递增泵在读档时用 `321` 按 res 清掉，>29 的值 clamp 到 29。剩余风险只有「新技能忘了登记进 `erosion_value`」和「402 回调本身不可用」，两者都能在安装产物里查（`ni info` 看 402 的 resource）。
 - **内容侧残留（用户暂缓）**：`58→112` 带物品移除的解除、`319` 宗派物品可用性限制、七型禁切换。
 - **存档兼容**：换机制时顺手改变量名（`c4EF_CurKit`→`c4EF_CurrentKit` 就是这么做的），让旧存档里的持久效果失效。
@@ -271,3 +272,21 @@
   - 真正密集的背包扫描在 Lua 每秒巡检：`NeedRepair` / `StripStray` 每人每秒最多 34 次 `HasItem`（6 人 ~204 次/秒，含字符串拼装求值）。
   - 减负顺位：① Lua 32 把全表扫 → 平时只查目标剑、全表扫只在 kit/专攻变化或 `NeedSync=1`；② `See(NearestEnemyOf())` 去重/并入 Lua 一次判定；
     ③ `sabre_check_both` 节流；④ `AddKit` 不动；⑤ 其余 O(1) 触发器随整体搬迁获益。
+- 2026-12-16 减负顺位 ① 实装（`M_C4EF.lua`，每秒巡检不再扫全表）：
+  - `NeedRepair` 稳态只查该有的目标剑（≤2 把 `HasItem`），删掉「循环 32 把找不该带的」；
+    `StripStray`（非光剑宗派）仅当 `c4EF_SaberKit ≠ 0` 或 `c4EF_NeedSync = 1` 时扫一次全表，
+    扫完（无论有没有剑）把 `SaberKit` / `SaberProf` / `NeedSync` 清 0，下一轮直接返回。
+  - 安全性依据：`ForceSync` 发剑前本来就用 `C4EF_Strip` 剥掉全部 32 把、只发 `want`，所以
+    「错宗派/错专攻的剑」只会出现在宗派或专攻变化（`SaberKit`/`SaberProf` 与现状不符）或 `NeedSync=1`
+    的那一刻 —— 那正是 `ForceSync` 扫全表算 `badProf`/`badKit` 并提示的路径。
+    转交边界：光剑转交队友后原主人会因目标缺失立刻补发，若不管就会多出一把。现在在 `ForceSync`
+    发现目标剑缺失的那一下调 `StripFromOthers`：遍历 `EEex_Sprite_GetInPortrait(0..5)`，把失踪的剑从
+    「不该带它的队友」身上用 112+123 收掉（按对方的 `KitOf` + `c4EF_Weapon_Proficiency` 算 targets；
+    非光剑宗派 / 别的宗派或专攻都算不该带），再给原主人补剑 → 不会一份变两份，且仍不参与每秒巡检。
+    同宗派同专攻的队友本来就该带同一 resref 的剑，不动（与原 `HasItem` 布尔判定一致）。
+    新增测试：`StripStray` 扫完把旧状态清零，避免「旧 SaberKit 留着 → 每秒又扫」的回归。
+  - 效果：已同步绝地每人每秒 2 次 `HasItem`（原 34），非光剑宗派 0 次（原 32）；6 人约 12 次/秒（原 ~204）。
+  - `tools/test_c4ef.lua` 新增第 13 节 8 个场景（稳态 Jedi 2 次 / 稳态非 Jedi 0 次 / 旧 SaberKit 扫一次即清 /
+    收 stray / NeedSync 扫一次即清 / 换宗派全表 / 整条巡检两人合计 2 次 / 转交给非光剑宗派队友时回收且不误收同宗派队友）；
+    6b/6c 的状态变量改成与现状不符（换专攻后 `SaberProf` 还是旧值、6c 用 `NeedSync=1`）。
+    断言 152 → **177**，两运行时 0 failure、输出一致。

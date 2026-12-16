@@ -304,7 +304,7 @@ REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000
 ## 11 重操作评估与减负顺位（2026-12-16）
 
 逐条核对 §10 的 38 段源 baf（含 `_Exists_Timer` 2 段、`choose_prof` 1 段），按「每 AI tick 真的会跑多少次」评估；
-不涉及改代码，只排顺位。
+初评不涉及改代码，只排顺位（顺位 ① 已于 2026-12-16 实装，见 §11.5 与 `eeex-refactor-plan.md` §9）。
 
 ### 11.1 先排除 `PartyHasItem`
 
@@ -342,12 +342,13 @@ REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000
 每秒 `c4efSabF` → `402 → C4EFSYNC` → 对每个队员：
 
 - `C4EF_SyncSprite` → `NeedRepair`：先查该有的目标剑（≤2 把），再**循环全部 32 把** `C4EF_SABRES` 找「不该带的」→ 每人每秒最多 **34 次 `HasSabre`**（每次现拼字符串调 `EEex_Trigger_EvalConditionalStringAsAIBase("HasItem(...)")`）；6 人约 **204 次/秒**。`StripStray`（非光剑宗派）同样扫 32 把、且不提前 break；`ForceSync` 仅在确实要修时才再扫 32 把 `had`。
+  - **2026-12-16 实装顺位 ① 后**：稳态已同步绝地每人 ≤2 次（只查目标剑），非光剑宗派 0 次（`SaberKit=0` 且 `NeedSync≠1` 直接返回）；全表扫只剩换宗派/专攻或 `NeedSync=1` 那一下。6 人约 12 次/秒（原 ~204）。把光剑转交队友的回收不靠巡检：原主人补剑前用 `EEex_Sprite_GetInPortrait(0..5)` 只对「不该带它的人」做 112+123。
 - `C4EF_SyncHLA`：大师/大君时最多 9 个 `HaveKnownSpellRES` + 3 个标记 `HaveKnownSpellRES` + 1 个 `CheckStat`；`C4EF_SyncStyleMenu`：最多 7 个 `HaveKnownSpellRES` + 1 个 `HaveSpellRES`；`C4EF_SyncForm7`：算子触发器 + 读 local。
 - `HasItem` 是**单人**背包+装备（不跨队伍、不查容器），但上述 34×6 次/秒是本 mod 目前最密集的背包扫描。
 
-### 11.5 减负顺位（从收益/代价排序，均未动代码）
+### 11.5 减负顺位（从收益/代价排序；① 已于 2026-12-16 实装）
 
-1. **Lua 每秒巡检的全表 `HasItem` 扫描**（`NeedRepair` / `StripStray` 的 32 把循环）。量最大、改起来最独立（纯 Lua，不依赖调度器）：平时只查该有的 ≤2 把；「不该带的」全扫只在 kit/专攻变化或 `NeedSync=1` 时做（或保留一个上次结果，失效再扫）。顺带减少每秒几百次字符串拼装+触发器求值。
+1. ✅ **已实装（2026-12-16）Lua 每秒巡检的全表 `HasItem` 扫描**（`NeedRepair` / `StripStray` 的 32 把循环）。量最大、改起来最独立（纯 Lua，不依赖调度器）：平时只查该有的 ≤2 把；「不该带的」全扫只在 kit/专攻变化或 `NeedSync=1` 时做。非光剑宗派在 `SaberKit=0` 且 `NeedSync≠1` 时直接返回（扫完一次会把旧状态清零，防止每秒重扫）。转交队友的剑在主人补发前由 `StripFromOthers` 从「不该带它的人」身上收掉，不靠巡检。顺带减少每秒几百次字符串拼装+触发器求值。实现与测试见 `eeex-refactor-plan.md` §9 的 2026-12-16 第二条。
 2. **`See(NearestEnemyOf())` 每 tick 3 次/鸟**（`see_enemy` + `styles_abilities` 四/五型开启）。38 段里唯一遍历区域生物的查询；`see_enemy` 已经在见敌时设 1 轮的 `c4EF_EnemyEncountedTimer`，四/五型开启可复用它/另设状态变量避免重复 `NearestEnemyOf`，等 38 段搬进 Lua 后统一成一次判定即可。实际耗时未实测（需要 profile）。
 3. **`sabre_check_both` 的 `PauseGame` + `DisplayStringHead` 每 tick 重放**。加节流计时器/状态锁，或搬 Lua 时只在装备变化事件上触发（依赖 §10.2 的载体）。去掉的是「烦」而不是 CPU。
 4. **`AddKit` 10 处**。重但低频且已有 3 秒门，**不专门优化**；调度器选定后随 38 段一起搬。

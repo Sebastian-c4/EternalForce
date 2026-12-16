@@ -316,6 +316,32 @@ local function Say(sp, strref)
 	pcall(EEex_Sprite_DisplayTextRef, sp, strref)
 end
 
+-- 目标剑在主人身上不见了：可能是被转交给了别的队友。只在发现丢失的这一下，从
+-- 「不该带这把剑的队友」身上收掉它（别的宗派/专攻，或非光剑宗派），这样主人补剑
+-- 不会凭空多出一把；不参与每秒巡检。同宗派同专攻的队友本来就该带这把剑，不动。
+local function StripFromOthers(missing)
+	if #missing == 0 or not EEex_Sprite_GetInPortrait then return end
+	for slot = 0, 5 do
+		local ok, other = pcall(EEex_Sprite_GetInPortrait, slot)
+		if ok and other then
+			local okit, okitName = KitOf(other)
+			local wanted = {}
+			if okit and okitName then
+				local oprof = EEex_Sprite_GetLocalInt(other, "c4EF_Weapon_Proficiency")
+				local targets = C4EF_Targets(okitName, oprof)
+				for j = 1, #targets do wanted[targets[j]] = true end
+			end
+			for i = 1, #missing do
+				local w = missing[i]
+				if not wanted[w] then
+					Apply(other, 112, w)
+					Apply(other, 123, w)
+				end
+			end
+		end
+	end
+end
+
 -- 整套重来：剥光剑 → 按当前宗派/专攻发 → 记录状态 → 清掉 NeedSync → 补提示
 local function ForceSync(sp, kitIdx, kitName, prof)
 	local weapons = C4EF_Targets(kitName, prof)
@@ -333,6 +359,13 @@ local function ForceSync(sp, kitIdx, kitName, prof)
 	local wasKit = EEex_Sprite_GetLocalInt(sp, "c4EF_SaberKit")
 	-- 第一次同步 / 刚换过宗派 → 「获得」；同宗派再补 → 「不可丢弃」（对应原脚本的 1 → 2 状态）
 	local firstTime = (wasKit ~= kitIdx)
+
+	-- 补剑前先把「刚失踪的剑」从不该带它的队友身上收掉，免得转交后一份变两份
+	local missing = {}
+	for i = 1, #weapons do
+		if not had[weapons[i]] then missing[#missing + 1] = weapons[i] end
+	end
+	StripFromOthers(missing)
 
 	C4EF_Strip(sp)
 	for i = 1, #weapons do Apply(sp, 122, weapons[i]) end
@@ -370,18 +403,34 @@ local function ForceSync(sp, kitIdx, kitName, prof)
 		" [uuid=" .. Uid(sp) .. "]")
 end
 
--- 不是光剑宗派却还带着光剑：按原脚本块 4/5 收走并提示（只在这条路径扫背包）
+-- 不是光剑宗派却还带着光剑：按原脚本块 4/5 收走并提示。
+-- 不再每秒扫全表 32 把：ForceSync 发剑前已经用 C4EF_Strip 剥光、只发该有的，
+-- 所以「非光剑宗派却带剑」只会出现在刚失去宗派的那一刻（SaberKit 还留着旧值）
+-- 或 NeedSync=1 时。平时 SaberKit=0 且 NeedSync≠1 直接返回，不动背包。
 local function StripStray(sp)
+	local prev = EEex_Sprite_GetLocalInt(sp, "c4EF_SaberKit")
+	local need = EEex_Sprite_GetLocalInt(sp, "c4EF_NeedSync") == 1
+	if prev == 0 and not need then return false end
+
 	local any = false
 	for i = 1, #C4EF_SABRES do
 		if HasSabre(sp, C4EF_SABRES[i][1]) then any = true end
 	end
-	if not any then return false end
+
+	if not any then
+		-- 没有 stray 也要把旧状态清掉，否则下一次巡检仍会满足上面的门槛、每秒重扫
+		EEex_Sprite_SetLocalInt(sp, "c4EF_NeedSync", 0)
+		if prev ~= 0 then
+			EEex_Sprite_SetLocalInt(sp, "c4EF_SaberKit", 0)
+			EEex_Sprite_SetLocalInt(sp, "c4EF_SaberProf", 0)
+		end
+		return false
+	end
 
 	C4EF_Strip(sp)
-	local prev = EEex_Sprite_GetLocalInt(sp, "c4EF_SaberKit")
 	EEex_Sprite_SetLocalInt(sp, "c4EF_SaberKit", 0)
 	EEex_Sprite_SetLocalInt(sp, "c4EF_SaberProf", 0)
+	EEex_Sprite_SetLocalInt(sp, "c4EF_NeedSync", 0)
 	if C4EF_MSG then
 		if prev == 5 or prev == 6 then Say(sp, C4EF_MSG.sith[4]) else Say(sp, C4EF_MSG.jedi[4]) end
 	end
@@ -389,7 +438,11 @@ local function StripStray(sp)
 	return true
 end
 
--- 该不该动手：状态不一致、该有的剑不见了、或者还带着不该有的剑
+-- 该不该动手：状态不一致、或者该有的剑不见了。
+-- 平时只查该有的 ≤2 把，不再每秒拼 32 次 HasItem 找「不该带的剑」：
+-- ForceSync 已经剥掉全部 32 把、只发 want，所以错宗派/错专攻的剑只会在宗派或专攻
+-- 变化后出现 —— 那正好命中上面第一段判定 → ForceSync 扫全表算 badProf/badKit 并提示。
+-- 稳态（SaberKit / SaberProf 与现状一致且 NeedSync=0）下不再有全表扫描。
 local function NeedRepair(sp, kitIdx, kitName, prof)
 	if kitIdx ~= EEex_Sprite_GetLocalInt(sp, "c4EF_SaberKit")
 		or prof ~= EEex_Sprite_GetLocalInt(sp, "c4EF_SaberProf")
@@ -397,19 +450,10 @@ local function NeedRepair(sp, kitIdx, kitName, prof)
 		return true
 	end
 
-	local weapons = C4EF_Targets(kitName, prof)
-	local want = {}
-	for i = 1, #weapons do want[weapons[i]] = true end
-
 	-- 该有的剑不在了（玩家丢掉 / 被别的脚本收走）→ 补回并提示「不可丢弃」
+	local weapons = C4EF_Targets(kitName, prof)
 	for i = 1, #weapons do
 		if not HasSabre(sp, weapons[i]) then return true end
-	end
-
-	-- 还带着不该有的剑（敌对宗派、或专攻改过之后剩下的）→ 收走并提示
-	for i = 1, #C4EF_SABRES do
-		local w = C4EF_SABRES[i][1]
-		if not want[w] and HasSabre(sp, w) then return true end
 	end
 
 	return false

@@ -13,6 +13,7 @@
 --  10. HLA 对账：登记/补发/错宗派不处理/706 光环
 --  11. 侵蚀度：读档清旧递增泵、clamp 29、增量/归零、西斯不记、非队友不动
 --  12. 七型：Lua 状态机（武装/按等级到期/中途切走只清标记/入口与堕落 402）
+--  13. 每秒巡检只查目标剑（稳态不再扫全表 32 把）
 --
 -- 两个运行时都要 0 failure：
 --   C:\tools\lua-5.2.4_Win64_bin\lua52.exe  <本文件>
@@ -39,6 +40,7 @@ end
 local calls = {}    -- applyEffect
 local msgs = {}     -- DisplayTextRef
 local casts = {}    -- ReallyForceSpellRES
+local hasItemEvals = 0   -- HasItem 触发器求值次数（每秒巡检开销的量度）
 local loadedCb = nil
 
 EEex_Active = true
@@ -63,6 +65,10 @@ local function NewSprite(opts)
 end
 
 EEex_Sprite_GetCharacterIndex = function(sp) return sp.slot end
+
+-- 队伍头像位（0..5）；只在测试转交光剑时填充
+local portraits = {}
+EEex_Sprite_GetInPortrait = function(i) return portraits[i] end
 
 EEex_Sprite_GetLocalInt = function(sp, k)
 	local v = sp.vars[k]
@@ -153,6 +159,7 @@ EEex_Trigger_EvalConditionalStringAsAIBase = function(cond, sp)
 
 	local item = cond:match('^HasItem%("([^"]+)",Myself%)$')
 	if item then
+		hasItemEvals = hasItemEvals + 1
 		for i = 1, #sp.items do
 			if sp.items[i] == item then return true end
 		end
@@ -192,7 +199,7 @@ EEex_Trigger_EvalConditionalStringAsAIBase = function(cond, sp)
 end
 
 EEex_GameObject_ApplyEffect = function(sp, args)
-	calls[#calls + 1] = { op = args.effectID, res = args.res }
+	calls[#calls + 1] = { op = args.effectID, res = args.res, sp = sp }
 	return true
 end
 
@@ -263,6 +270,7 @@ local function Reset()
 	casts = {}
 	displayed = {}
 	named = {}
+	hasItemEvals = 0
 end
 
 --------------------------------------------------
@@ -392,20 +400,23 @@ ok(CountOp(122) == 1, "补回 1 把")
 ok(Msgs() == "12", "给「不可丢弃」提示（" .. Msgs() .. "）")
 
 -- 6b. 同宗派换专攻：旧剑收走 + 「错误专攻」，新剑发出
+-- （SaberProf 还是旧值 1 → 状态不符触发 ForceSync 全表扫）
 Reset()
 local respec = NewSprite({
 	kit = "JediB", slot = 1, level = 5, items = { "c4efJW1C", "c4efJW1D", "c4efJW1A" },
-	vars = { ["c4EF_Weapon_Proficiency"] = 3, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 3 },
+	vars = { ["c4EF_Weapon_Proficiency"] = 3, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 1 },
 })
 C4EF_SyncSprite(respec)
 ok(Joined(Given()) == "c4efJW1C,c4efJW1D", "改成 C/D（" .. Joined(Given()) .. "）")
 ok(Msgs() == "13", "给「错误专攻」提示（" .. Msgs() .. "）")
 
 -- 6c. 宗派对但拿了敌对宗派的剑 -> 「错误宗派」
+-- （稳态不再扫全表；这个场景由 NeedSync=1 触发 ForceSync 的全表扫描）
 Reset()
 local stray = NewSprite({
 	kit = "JediB", slot = 1, level = 5, items = { "c4efJW1A", "c4efSW1A" },
-	vars = { ["c4EF_Weapon_Proficiency"] = 1, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 1 },
+	vars = { ["c4EF_Weapon_Proficiency"] = 1, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 1,
+		["c4EF_NeedSync"] = 1 },
 })
 C4EF_SyncSprite(stray)
 ok(Msgs() == "14", "给「错误宗派」提示（" .. Msgs() .. "）")
@@ -850,6 +861,121 @@ local sith7 = NewSprite({ kit = "SithB", slot = 1, equipped = { "c4efJj7" },
 ok(C4EF_SyncForm7(sith7) == false, "西斯不归七型管")
 ok(sith7.vars["c4EF_Jedi_Style_Form7"] == 1, "西斯的状态不动")
 ok(C4EF_SyncForm7(nil) == false, "nil 不崩")
+
+--------------------------------------------------
+-- 13. 每秒巡检不再扫全表（§11 顺位 1）
+--------------------------------------------------
+
+print("[13] 每秒巡检只查目标剑")
+
+-- 13a. 已同步 Jedi：只查目标 ≤2 把
+Reset()
+local s1 = NewSprite({
+	kit = "JediB", slot = 1, level = 5, items = { "c4efJW1C", "c4efJW1D" },
+	vars = { ["c4EF_Weapon_Proficiency"] = 3, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 3 },
+})
+ok(C4EF_SyncSprite(s1) == true, "已同步 Jedi 返回 true")
+ok(hasItemEvals == 2, "稳态 Jedi 只查 2 把目标剑（HasItem=" .. hasItemEvals .. "）")
+ok(#calls == 0, "稳态 Jedi 不动背包")
+
+-- 13b. 非光剑宗派、SaberKit=0：不扫背包
+Reset()
+local s2 = NewSprite({ kit = nil, slot = 2, level = 5,
+	vars = { ["c4EF_SaberKit"] = 0, ["c4EF_SaberProf"] = 0 } })
+ok(C4EF_SyncSprite(s2) == false, "非光剑宗派无标记返回 false")
+ok(hasItemEvals == 0, "稳态非光剑宗派 0 次 HasItem（" .. hasItemEvals .. "）")
+
+-- 13c. 非光剑宗派但留着旧 SaberKit：扫一次后清标记，第二次 0 次
+Reset()
+local s3 = NewSprite({ kit = nil, slot = 3, level = 5,
+	vars = { ["c4EF_SaberKit"] = 3, ["c4EF_SaberProf"] = 1 } })
+ok(C4EF_SyncSprite(s3) == false, "刚失去宗派、身上没剑 -> false")
+ok(hasItemEvals == 32, "第一次扫全表 32 把（" .. hasItemEvals .. "）")
+ok(s3.vars["c4EF_SaberKit"] == 0 and s3.vars["c4EF_SaberProf"] == 0,
+	"没剑也把旧 SaberKit/SaberProf 清 0")
+Reset()
+C4EF_SyncSprite(s3)
+ok(hasItemEvals == 0, "清过标记后第二次不再扫（" .. hasItemEvals .. "）")
+
+-- 13d. 非光剑宗派带剑（旧宗派标记）-> 全表扫一次、收走、清状态
+Reset()
+local s4 = NewSprite({ kit = nil, slot = 4, level = 5, items = { "c4efSW1A" },
+	vars = { ["c4EF_SaberKit"] = 5 } })
+ok(C4EF_SyncSprite(s4) == true, "非光剑宗派带剑 -> 要动手")
+ok(hasItemEvals == 32, "收 stray 时扫全表（" .. hasItemEvals .. "）")
+ok(CountOp(112) == 32, "剥 32 把")
+ok(s4.vars["c4EF_SaberKit"] == 0 and s4.vars["c4EF_NeedSync"] == 0,
+	"收完也清 SaberKit/NeedSync")
+ok(Msgs() == "24", "按旧宗派给西斯口径提示（" .. Msgs() .. "）")
+
+-- 13e. 非光剑宗派且 NeedSync=1（没剑）：扫一次后清 NeedSync，不再每秒扫
+Reset()
+local s5 = NewSprite({ kit = nil, slot = 5, level = 5,
+	vars = { ["c4EF_NeedSync"] = 1 } })
+C4EF_SyncSprite(s5)
+ok(hasItemEvals == 32, "NeedSync=1 时扫一次全表（" .. hasItemEvals .. "）")
+ok(s5.vars["c4EF_NeedSync"] == 0, "NeedSync 清 0")
+Reset()
+C4EF_SyncSprite(s5)
+ok(hasItemEvals == 0, "之后不再扫（" .. hasItemEvals .. "）")
+
+-- 13f. 换宗派：状态不符 -> ForceSync 扫全表
+Reset()
+local s6 = NewSprite({
+	kit = "JediC", slot = 6, level = 13, items = { "c4efJW1A" },
+	vars = { ["c4EF_Weapon_Proficiency"] = 1, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 1 },
+})
+C4EF_SyncSprite(s6)
+ok(hasItemEvals == 32, "换宗派那一下扫全表（" .. hasItemEvals .. "）")
+ok(Joined(Given()) == "c4efJW2A", "换成 JediC 发 JW2A（" .. Joined(Given()) .. "）")
+
+-- 13g. 整条每秒巡检：1 个已同步 Jedi + 1 个已同步非 Jedi => 2 次 HasItem
+Reset()
+local party = {
+	NewSprite({ kit = "JediB", slot = 1, level = 5, items = { "c4efJW1C", "c4efJW1D" },
+		vars = { ["c4EF_Weapon_Proficiency"] = 3, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 3 } }),
+	NewSprite({ kit = nil, slot = 2, level = 5,
+		vars = { ["c4EF_SaberKit"] = 0, ["c4EF_SaberProf"] = 0 } }),
+}
+for i = 1, #party do C4EFSYNC(nil, party[i]) end
+ok(hasItemEvals == 2, "一次巡检两人合计只 2 次 HasItem（原 34+32，现 " .. hasItemEvals .. "）")
+
+-- 13h. 把光剑转交给非光剑宗派队友：原主人补剑时，从对方身上收掉那把，不会变两把
+Reset()
+local owner = NewSprite({
+	kit = "JediB", slot = 1, level = 5, items = {},
+	vars = { ["c4EF_Weapon_Proficiency"] = 1, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 1 },
+})
+local buddy = NewSprite({ kit = nil, slot = 2, level = 5, items = { "c4efJW1A" },
+	vars = { ["c4EF_SaberKit"] = 0 } })
+portraits = { [0] = owner, [1] = buddy }
+C4EF_SyncSprite(owner)
+ok(Joined(Given()) == "c4efJW1A", "原主人补回 JW1A（" .. Joined(Given()) .. "）")
+local strippedBuddy, givenBuddy = false, false
+for i = 1, #calls do
+	local c = calls[i]
+	if c.sp == buddy and c.res == "c4efJW1A" and (c.op == 112 or c.op == 123) then strippedBuddy = true end
+	if c.sp == buddy and c.op == 122 then givenBuddy = true end
+end
+ok(strippedBuddy, "从非光剑宗派队友身上收走 JW1A（112/123）")
+ok(not givenBuddy, "不给队友发剑")
+ok(Msgs() == "12", "原主人给「不可丢弃」提示（" .. Msgs() .. "）")
+
+-- 同宗派同专攻的队友本来就该有这把剑：不误收
+Reset()
+local mate = NewSprite({
+	kit = "JediB", slot = 2, level = 5, items = { "c4efJW1A" },
+	vars = { ["c4EF_Weapon_Proficiency"] = 1, ["c4EF_SaberKit"] = 2, ["c4EF_SaberProf"] = 1 },
+})
+portraits = { [0] = owner, [1] = mate }
+C4EF_SyncSprite(owner)
+local strippedMate = false
+for i = 1, #calls do
+	local c = calls[i]
+	if c.sp == mate and (c.op == 112 or c.op == 123) then strippedMate = true end
+end
+ok(not strippedMate, "同宗派同专攻队友的 JW1A 不误收")
+portraits = {}
 
 --------------------------------------------------
 -- 汇总
