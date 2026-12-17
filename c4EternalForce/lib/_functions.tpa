@@ -778,10 +778,10 @@ END
 				WRITE_ASCIIE 0x280 ~%name%%slot%~ #32
 			COPY_EXISTING blank.bcs ~override/c4obvtmp.bcs~
 			EXTEND_BOTTOM ~c4obvtmp.bcs~ ~.../c4_inlined/create_observer_baldur.baf~ EVAL EVAL
-			COPY_EXISTING_REGEXP GLOB ~baldur.*\.bcs~ override
+			COPY_EXISTING_REGEXP GLOB ~^\(baldur\|baldur25\|bdbaldur\)\.bcs$~ override
 				R_B_B ~override/c4obvtmp.bcs~ ~override/blank.bcs~ ON_MISMATCH END
 			BUT_ONLY
-			EXTEND_BOTTOM_REGEXP ~baldur.*\.bcs~ ~.../c4_inlined/create_observer_baldur.baf~ EVAL EVAL
+			EXTEND_BOTTOM_REGEXP ~^\(baldur\|baldur25\|bdbaldur\)\.bcs$~ ~.../c4_inlined/create_observer_baldur.baf~ EVAL EVAL
 			MOVE ~override/c4obvtmp.bcs~ ~%external_data%/%name%%slot%_baldur.bcs~
 			
 			COPY_EXISTING blank.bcs ~override/%name%%slot%.bcs~
@@ -826,10 +826,10 @@ END
 			WRITE_ASCIIE 0x280 ~%name%~ #32
 		COPY_EXISTING blank.bcs ~override/c4obvtmp.bcs~
 		EXTEND_BOTTOM ~c4obvtmp.bcs~ ~.../c4_inlined/create_one_observer_baldur1.baf~ EVAL EVAL
-		COPY_EXISTING_REGEXP GLOB ~baldur.*\.bcs~ override
+		COPY_EXISTING_REGEXP GLOB ~^\(baldur\|baldur25\|bdbaldur\)\.bcs$~ override
 			R_B_B ~override/c4obvtmp.bcs~ ~override/blank.bcs~ ON_MISMATCH END
 		BUT_ONLY
-		EXTEND_BOTTOM_REGEXP ~baldur.*\.bcs~ ~.../c4_inlined/create_one_observer_baldur1.baf~ EVAL EVAL
+		EXTEND_BOTTOM_REGEXP ~^\(baldur\|baldur25\|bdbaldur\)\.bcs$~ ~.../c4_inlined/create_one_observer_baldur1.baf~ EVAL EVAL
 		MOVE ~override/c4obvtmp.bcs~ ~%external_data%/%name%_baldur.bcs~
 		
 		COPY_EXISTING blank.bcs ~override/%name%.bcs~
@@ -852,7 +852,7 @@ THEN
 END
 >>>>>>>>
 	
-	COPY_EXISTING_REGEXP ~baldur.*\.bcs~ override
+	COPY_EXISTING_REGEXP ~^\(baldur\|baldur25\|bdbaldur\)\.bcs$~ override
 		DECOMPILE_AND_PATCH BEGIN
 			REPLACE_TEXTUALLY ~!Exists("%name%")~ ~False() !Exists("%name%")~
 		END
@@ -921,8 +921,10 @@ DEFINE_ACTION_FUNCTION cd_new_portrait_icon
 
   COPY_EXISTING ~statdesc.2da~ ~override~
     COUNT_2DA_ROWS 3 count
-    READ_2DA_ENTRY (count - 1) 0 3 icon
-    SET icon += 1
+    //新行会落在第 count 行（0 基），所以 id 必须写 count —— 不能写「最后一行 id + 1」：
+    //别的 mod 可能插入过行、或追加过与行位不一致的 id（本机就见过 204..214 之后又追加
+    //204..206），引擎按行位取图时只有「id = 行号」能对上。
+    SET icon = count
 
   APPEND ~statdesc.2da~ ~%icon% %string% %bam_file%~
 

@@ -17,6 +17,9 @@ THEN
 		ReallyForceSpellRES("c4efEI0", Player%PN%)
 		Wait(1)
 		ActionOverride(Player%PN%, AddKit(c4SithA))
+		ReallyForceSpellRES("c4efId5",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",5))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END
@@ -38,6 +41,9 @@ THEN
 		ReallyForceSpellRES("c4efEI0", Player%PN%)
 		Wait(1)
 		ActionOverride(Player%PN%, AddKit(c4SithB))
+		ReallyForceSpellRES("c4efId6",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",6))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END
@@ -59,6 +65,9 @@ THEN
 		ReallyForceSpellRES("c4efEI0", Player%PN%)
 		Wait(1)
 		ActionOverride(Player%PN%, AddKit(c4SithB))
+		ReallyForceSpellRES("c4efId6",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",6))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END
@@ -148,6 +157,9 @@ THEN
 		ActionOverride(Player%PN%, SetGlobal("c4EF_RedemptionTimer_Activated", "Locals", 0))
 		ActionOverride(Player%PN%, SetGlobalTimer("c4EF_RedemptionTimer", "Locals", 3600000))
 		ActionOverride(Player%PN%, AddKit(c4JediB))
+		ReallyForceSpellRES("c4efId2",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",2))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		ReallyForceSpellRES("c4efJj1-",Player%PN%) //恢复一型剑式
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
@@ -171,6 +183,9 @@ THEN
 		ActionOverride(Player%PN%, SetGlobal("c4EF_RedemptionTimer_Activated", "Locals", 0))
 		ActionOverride(Player%PN%, SetGlobalTimer("c4EF_RedemptionTimer", "Locals", 3600000))
 		ActionOverride(Player%PN%, AddKit(c4JediC))
+		ReallyForceSpellRES("c4efId3",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",3))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		ReallyForceSpellRES("c4efJj1-",Player%PN%) //恢复一型剑式
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
@@ -194,6 +209,9 @@ THEN
 		ActionOverride(Player%PN%, SetGlobal("c4EF_RedemptionTimer_Activated", "Locals", 0))
 		ActionOverride(Player%PN%, SetGlobalTimer("c4EF_RedemptionTimer", "Locals", 3600000))
 		ActionOverride(Player%PN%, AddKit(c4JediD))
+		ReallyForceSpellRES("c4efId4",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",4))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		ReallyForceSpellRES("c4efJj1-",Player%PN%) //恢复一型剑式
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()

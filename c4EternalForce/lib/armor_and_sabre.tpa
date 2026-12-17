@@ -24,6 +24,13 @@ DEFINE_ACTION_FUNCTION armor_and_sabre BEGIN
 	COPY_EXISTING_REGEXP GLOB ~c4efPF[1-3]0.spl~ override
 		LPF ADD_SPELL_EFFECT INT_VAR opcode=313 target=2 timing=9 STR_VAR resource=~%SOURCE_RES%~ END
 
+	//非 EEex 安装不写 402（引擎不认识这个 opcode，C4EFSYNC 也不存在）
+	//必须用 ACTION_IF：PATCH_IF 在 patch 作用域里读不到 c4ef_eeex（会被当成 0）
+	ACTION_IF c4ef_eeex = 1 BEGIN
+		COPY_EXISTING_REGEXP GLOB ~c4efPF[1-3]0.spl~ override
+			LPF ADD_SPELL_EFFECT INT_VAR opcode=402 target=2 timing=0 duration=0 STR_VAR resource=~C4EFSYNC~ END
+	END
+
 	/* 双手 */
 	LAF CREATE_EMPTY_SPELL STR_VAR name=c4efPF11 END
 	COPY_EXISTING c4efPF11.spl override
@@ -110,22 +117,44 @@ DEFINE_ACTION_FUNCTION armor_and_sabre BEGIN
 	COPY_EXISTING_REGEXP ~c4ef\([JS]W\)2B.itm~ ~override/c4ef\13B.itm~
 		LPF ALTER_EFFECT STR_VAR match_resource=c4efPF21 resource=c4efPF22 END
 		
-	/* 双持 */
-	LAF CREATE_EFFECT INT_VAR opcode=0 duration=6 parameter1=~-1~ savingthrow=BIT24 STR_VAR name=c4efPF31 END
-	LAF CREATE_EFFECT INT_VAR opcode=278 duration=6 parameter1=~-1~ savingthrow=BIT24 STR_VAR name=c4efPF32 END
+	/* 双持：命中与防御等级同时-1，整套 25% 触发（外层门 EFF → 子法术） */
+	LAF CREATE_EFFECT INT_VAR opcode=146 target=2 duration=2 parameter2=1 probability1=25 savingthrow=BIT24 STR_VAR name=c4efPF31 resource=c4efPF35 END
 
-	//精通
-	LAF CREATE_EFFECT INT_VAR opcode=0 duration=12 parameter1=~-1~ savingthrow=BIT24 STR_VAR name=c4efPF33 END
-	LAF CREATE_EFFECT INT_VAR opcode=278 duration=12 parameter1=~-1~ savingthrow=BIT24 STR_VAR name=c4efPF34 END
-		
+	//精通版的同一把门
+	LAF CREATE_EFFECT INT_VAR opcode=146 target=2 duration=2 parameter2=1 probability1=25 savingthrow=BIT24 STR_VAR name=c4efPF33 resource=c4efPF36 END
+
+	//专攻：1轮内命中和防御等级-1
+	LAF CREATE_EMPTY_SPELL STR_VAR name=c4efPF35 END
+	COPY_EXISTING c4efPF35.spl override
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=0 target=2 timing=0 duration=6 savingthrow=BIT24 END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=278 target=2 timing=0 duration=6 savingthrow=BIT24 END
+		GET_OFFSET_ARRAY hdrs SPL_V10_HEADERS
+		PHP_EACH hdrs AS h => hoff BEGIN
+			GET_OFFSET_ARRAY2 effs hoff SPL_V10_HEAD_EFFECTS
+			PHP_EACH effs AS e => eoff BEGIN
+				WRITE_LONG eoff+0x4 ~-1~
+			END
+		END
+
+	//精通：2轮
+	LAF CREATE_EMPTY_SPELL STR_VAR name=c4efPF36 END
+	COPY_EXISTING c4efPF36.spl override
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=0 target=2 timing=0 duration=12 savingthrow=BIT24 END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=278 target=2 timing=0 duration=12 savingthrow=BIT24 END
+		GET_OFFSET_ARRAY hdrs SPL_V10_HEADERS
+		PHP_EACH hdrs AS h => hoff BEGIN
+			GET_OFFSET_ARRAY2 effs hoff SPL_V10_HEAD_EFFECTS
+			PHP_EACH effs AS e => eoff BEGIN
+				WRITE_LONG eoff+0x4 ~-1~
+			END
+		END
+
 	//武器
 	COPY_EXISTING_REGEXP ~c4ef[JS]W[12][CD]\.itm~ override
-		LPF ADD_ITEM_EQEFFECT INT_VAR opcode=248 target=1 timing=2 STR_VAR resource=c4efPF32 END
-		LPF CLONE_EFFECT STR_VAR match_resource=c4efPF32 resource=c4efPF31 END
+		LPF ADD_ITEM_EQEFFECT INT_VAR opcode=248 target=1 timing=2 STR_VAR resource=c4efPF31 END
 
 	COPY_EXISTING_REGEXP ~c4ef\([JS]W\)2\([CD]\).itm~ ~override/c4ef\13\2.itm~
 		LPF ALTER_EFFECT STR_VAR match_resource=c4efPF31 resource=c4efPF33 END
-		LPF ALTER_EFFECT STR_VAR match_resource=c4efPF32 resource=c4efPF34 END
 
 	/* **************************************************** */
 	/* 文本 */

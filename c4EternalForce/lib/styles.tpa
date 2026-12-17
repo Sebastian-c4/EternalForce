@@ -7,6 +7,8 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 		FOR (i=1;i<8;++i) BEGIN
 			LPF ADD_SPELL_EFFECT INT_VAR opcode=172 target=2 timing=1 savingthrow=BIT24 STR_VAR resource=~c4efJj%i%0~ END
 		END
+		//永久 177 会一直留在身上、每 tick 重新解码，反复施放会越叠越多；先清旧的再挂
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=321 target=2 timing=0 duration=0 parameter2=0 insert_point=0 STR_VAR resource=~c4efJj0V~ END
 		LPF ADD_SPELL_EFFECT INT_VAR opcode=177 target=2 timing=1 parameter2=2 savingthrow=BIT24 STR_VAR resource=~c4efJj0V~ END
 	LAF CREATE_EFFECT INT_VAR opcode=187 timing=9 parameter1=0 STR_VAR name=~c4efJj0V~ variable=~c4ef_Jedi_Style~ END
 
@@ -43,6 +45,8 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 		ACTION_IF i<7 BEGIN
 			LAF CREATE_EFFECT INT_VAR opcode=187 timing=1 parameter1=i STR_VAR name=~c4efJj%i%V~ variable=~c4EF_Jedi_Style~ END
 			COPY_EXISTING ~c4efJj%i%-.spl~ override
+				//同一型反复切换时，旧的 %i%V 会一条条留在身上，先清再挂
+				LPF ADD_SPELL_EFFECT INT_VAR opcode=321 target=2 timing=0 duration=0 parameter2=0 insert_point=0 STR_VAR resource=~c4efJj%i%V~ END
 				LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=177 parameter1=0 parameter2=2 STR_VAR resource=~c4efJj%i%V~ END
 		END
 			
@@ -69,8 +73,8 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 	COPY_EXISTING c4efJj3A.spl override
 		WRITE_LONG 0x18 (BIT10 + BIT14 + BIT15 + BIT24 +  BIT25)
 		LPF ALTER_SPELL_HEADER INT_VAR projectile=c4efJj3A END
-		LPF ALTER_EFFECT INT_VAR match_opcode=12 savingthrow=BIT24 END
-		LPF CREATE_HEADERS_AS_LEVEL INT_VAR level_multiplier=2 END
+		LPF ALTER_EFFECT INT_VAR match_opcode=12 dicesize=8 dicenumber=1 savingthrow=BIT24 END
+		LPF CREATE_HEADERS_AS_LEVEL INT_VAR level_multiplier=4 END
 		LPF ALTER_HEADER_EFFECTS_AS_LEVEL INT_VAR match_opcode=12 multi_parameter1=1 END
 
 	/* 四型 */
@@ -113,18 +117,46 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 		WRITE_LONG 0x18 (BIT14 + BIT15 + BIT24 +  BIT25)
 		WRITE_BYTE 0x27 c4EternalForce_Form5
 		
-	//反击
-	LAF CREATE_EFFECT INT_VAR opcode=146 target=1 duration=2 parameter2=1  probability1=20 savingthrow=BIT24 STR_VAR name=c4efJj5T resource=c4efJj5T END
+	//反击：外层EFF必定发动 → c4efJj5T 按等级只掷一次概率 → 命中则整套施放子法术 c4efJj5U
+	LAF CREATE_EFFECT INT_VAR opcode=146 target=1 duration=2 parameter2=1  probability1=100 savingthrow=BIT24 STR_VAR name=c4efJj5T resource=c4efJj5T END
 
 	COPY_EXISTING c4efJj5A.spl override
 		LPF CLONE_EFFECT INT_VAR match_opcode=278 opcode=248 parameter1=0 STR_VAR resource=c4efJj5T END
 
-	COPY_EXISTING c4efJj5T.spl override
+	//三条反击效果下沉到子法术：必定发动，21、30级各+2秒
+	COPY_EXISTING c4efJj5T.spl ~override/c4efJj5U.spl~
+		WRITE_LONG 0x18 (BIT14 + BIT15 + BIT24 + BIT25)
+		WRITE_BYTE 0x27 c4EternalForce_Form5
 		LPF ALTER_EFFECT INT_VAR match_opcode=139 parameter1= RESOLVE_STR_REF ((AT 2153)) END
+		LPF ALTER_EFFECT INT_VAR probability1=100 END
+		//21、30级各延长2秒
+		LPF CREATE_HEADERS_AS_LEVEL INT_VAR max_level=30 level_increment=21 level_multiplier=9 END
+		LPF ALTER_HEADER_EFFECTS_AS_LEVEL INT_VAR match_opcode=250 duration=2 multi_duration=2 END
+		LPF ALTER_HEADER_EFFECTS_AS_LEVEL INT_VAR match_opcode=317 duration=2 multi_duration=2 END
+	//外层只留一条146，按等级给触发概率（25%/20%/15%）
+	LAF CREATE_EMPTY_SPELL STR_VAR name=c4efJj5T END
+	COPY_EXISTING c4efJj5T.spl override
+		WRITE_LONG 0x18 (BIT14 + BIT15 + BIT24 + BIT25)
+		WRITE_BYTE 0x27 c4EternalForce_Form5
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=146 target=2 timing=0 duration=2 parameter1=0 parameter2=1 STR_VAR resource=c4efJj5U END
+		LPF CREATE_HEADERS_AS_LEVEL INT_VAR max_level=30 level_increment=21 level_multiplier=9 END
+		//按等级递减：1级25%、21级起20%、30级起15%
+		GET_OFFSET_ARRAY hdrs SPL_V10_HEADERS
+		PHP_EACH hdrs AS h => hoff BEGIN
+			READ_SHORT hoff+0x10 lvl
+			SET prob = 25
+			PATCH_IF (lvl >= 21) BEGIN SET prob = 20 END
+			PATCH_IF (lvl >= 30) BEGIN SET prob = 15 END
+			GET_OFFSET_ARRAY2 effs hoff SPL_V10_HEAD_EFFECTS
+			PHP_EACH effs AS e => eoff BEGIN
+				WRITE_BYTE eoff+0x12 prob
+			END
+		END
 		
 	//防护和移除加速
 	INCLUDE ~%LIBS%/haste_spells.tph~
 	COPY_EXISTING c4efJj5.itm override
+		LPF ADD_ITEM_EQEFFECT INT_VAR opcode=176 target=1 timing=2 parameter1=150 parameter2=2 END
 		LPF CLONE_EFFECT INT_VAR match_opcode=325 opcode=101 parameter1=0 parameter2=16 STR_VAR insert=last END
 		LPF CLONE_EFFECT INT_VAR match_opcode=325 opcode=337 parameter1=0 parameter2=16 STR_VAR insert=last END
 		LPF CLONE_EFFECT INT_VAR match_opcode=325 opcode=337 parameter1=1 parameter2=16 STR_VAR insert=last END
@@ -150,7 +182,7 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 	COPY_EXISTING ~c4efJj5Z.spl~ override
 		LPF CLONE_EFFECT INT_VAR match_opcode=221 opcode=177 parameter2=2 STR_VAR resource=c4efJj5Z END
 
-	COPY_EXISTING_REGEXP ~c4efJj5[ABTZ]\.spl~ override
+	COPY_EXISTING_REGEXP ~c4efJj5[ABTUZ]\.spl~ override
 		LPF ALTER_EFFECT INT_VAR savingthrow=BIT24 END
 
 	/* 六型 */
@@ -212,7 +244,13 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 
 	//侵蚀
 	COPY_EXISTING c4efJj7-.spl override
-		LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=177 parameter1=0 parameter2=2 STR_VAR resource=~c4efES5~ END
+		//老档遗留的 177 写入者先清掉：现在 Form7 / 起始时刻只由 Lua 写（C4EFJS0）
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=321 target=2 timing=0 duration=0 parameter2=0 insert_point=0 STR_VAR resource=~c4efJj7Y~ END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=321 target=2 timing=0 duration=0 parameter2=0 insert_point=0 STR_VAR resource=~c4efJj7Z~ END
+		//开一场七型（Lua 写 Form7=1 + Form7Start=当前游戏 tick；重复点七型=重新计时）
+		LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=402 timing=0 duration=0 parameter1=0 parameter2=0 STR_VAR resource=~C4EFJS0~ END
+		//侵蚀 +5 也由 Lua 记账（402 只触发一次；永久 177→309 会每 tick +5）
+		LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=402 timing=0 duration=0 parameter1=0 parameter2=0 STR_VAR resource=~C4EFER5~ END
 
 	//击晕
 	LAF CREATE_EFFECT INT_VAR opcode=39 duration=3 probability1=33 savingthrow=BIT24 STR_VAR name=c4efJj7A END
@@ -228,28 +266,23 @@ DEFINE_ACTION_FUNCTION styles BEGIN
 			LPF CLONE_EFFECT INT_VAR match_opcode=278 opcode=248 parameter1=0 STR_VAR resource=~c4efJj7%type%~ END
 	END
 
-	//7型标记
-	LAF CREATE_EFFECT INT_VAR opcode=187 timing=1 parameter1=1 savingthrow=BIT24 STR_VAR name=~c4efJj7Y~ variable=~c4EF_Jedi_Style_Form7~ END
-
-	LAF CREATE_EMPTY_SPELL STR_VAR name=c4efJj7Y END
-	COPY_EXISTING c4efJj7Y.spl override
-		LPF ADD_SPELL_EFFECT INT_VAR opcode=177 target=2 timing=1 parameter2=2 STR_VAR resource=c4efJj7Y END
-		
-	//恢复其他剑式
-	LAF CREATE_EFFECT INT_VAR opcode=187 timing=1 parameter1=0 savingthrow=BIT24 STR_VAR name=~c4efJj7Z~ variable=~c4EF_Jedi_Style_Form7~ END
+	//七型状态不再用 EFF 写入（Lua 的 C4EFJS0 / C4EF_SyncForm7 是唯一写入者），
+	//也不再有 c4efJj7Y.spl：观察者鸟的 16 段七型脚本已删除。
 
 	OUTER_FOR (i=1;i<7;++i) BEGIN
 		COPY_EXISTING ~c4efJj%i%-.spl~ ~override/c4efJj7%i%.spl~
 			WRITE_LONG 8 ~-1~
+			//还原法术只负责换帽子 / 写 Jedi_Style / 提示；状态清理由 Lua 先做
 			LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=215 parameter1=0 parameter2=1 timing=0 duration=1 STR_VAR resource=SPPOWWRD END
-			LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=177 parameter1=0 parameter2=2 STR_VAR resource=c4efJj7Z END
 			SET string=2173+i
 			LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=139 parameter1= RESOLVE_STR_REF ((AT %string%)) END
 	END
 
-	//堕落时重置7型变量
+	//堕落时重置7型变量（老档的两条 177 写入者先清，状态交给 Lua）
 	COPY_EXISTING_REGEXP GLOB ~c4efSj[12]-.spl~ override
-		LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=177 parameter1=0 parameter2=2 STR_VAR resource=c4efJj7Z END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=321 target=2 timing=0 duration=0 parameter2=0 insert_point=0 STR_VAR resource=~c4efJj7Y~ END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=321 target=2 timing=0 duration=0 parameter2=0 insert_point=0 STR_VAR resource=~c4efJj7Z~ END
+		LPF CLONE_EFFECT INT_VAR match_opcode=143 opcode=402 timing=0 duration=0 parameter1=0 parameter2=0 STR_VAR resource=~C4EFJS1~ END
 		
 
 

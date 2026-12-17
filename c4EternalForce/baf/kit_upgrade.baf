@@ -10,6 +10,9 @@ THEN
 	RESPONSE #100
 		Wait(1)
 		ActionOverride(Player%PN%, AddKit(c4JediB))
+		ReallyForceSpellRES("c4efId2",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",2))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END
@@ -24,6 +27,9 @@ THEN
 	RESPONSE #100
 		Wait(1)
 		ActionOverride(Player%PN%, AddKit(c4JediC))
+		ReallyForceSpellRES("c4efId3",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",3))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END
@@ -38,6 +44,9 @@ THEN
 	RESPONSE #100
 		Wait(1)
 		ActionOverride(Player%PN%, AddKit(c4JediD))
+		ReallyForceSpellRES("c4efId4",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",4))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END
@@ -51,7 +60,10 @@ IF
 THEN
 	RESPONSE #100
 		Wait(1)
-		ActionOverride(Player%PN%, AddKit(c4SithA))
+		ActionOverride(Player%PN%, AddKit(c4SithB))
+		ReallyForceSpellRES("c4efId6",Player%PN%)
+		ActionOverride(Player%PN%, SetGlobal("c4EF_CurrentKit","Locals",6))
+		ActionOverride(Player%PN%, SetGlobal("c4EF_NeedSync","Locals",1))
 		SetGlobalTimer("c4EF_KitChanged_Delay","Locals",3)
 		// Continue()
 END

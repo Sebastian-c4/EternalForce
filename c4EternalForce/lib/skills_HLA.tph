@@ -62,7 +62,7 @@ OUTER_FOR (i=4;i<7;++i) BEGIN
 	COPY_EXISTING ~c4ef50%i%.spl~ override
 		WRITE_ASCII 0x3a ~c4ef50%i%b~
 		LPF ALTER_SPELL_HEADER INT_VAR target=5 STR_VAR icon=~c4ef50%i%b~ END
-		PATCH_BASH_FOR ~override~ ~c4ef[JS]W[123][A-D].itm~ BEGIN
+		PATCH_BASH_FOR ~override~ ~c4ef[JS]W[1-4][A-D].itm~ BEGIN
 			LPF ADD_SPELL_EFFECT INT_VAR opcode=112 timing=1 target=2 STR_VAR resource=~%BASH_FOR_RES%~ END
 			LPF ADD_SPELL_EFFECT INT_VAR opcode=123 timing=1 target=2 STR_VAR resource=~%BASH_FOR_RES%~ END
 		END
@@ -72,6 +72,13 @@ OUTER_FOR (i=4;i<7;++i) BEGIN
 		desc=4500+i
 		WRITE_LONG NAME1 RESOLVE_STR_REF ((AT ~%name%~))
 		WRITE_LONG UNIDENTIFIED_DESC RESOLVE_STR_REF ((AT ~%desc%~))
+
+	//非 EEex 安装不写 402（引擎不认识这个 opcode，C4EFSYNC 也不存在）
+	//必须用 ACTION_IF：PATCH_IF 在 patch 作用域里读不到 c4ef_eeex（会被当成 0）
+	ACTION_IF c4ef_eeex = 1 BEGIN
+		COPY_EXISTING ~c4ef50%i%.spl~ override
+			LPF ADD_SPELL_EFFECT INT_VAR opcode=402 target=2 timing=0 duration=0 STR_VAR resource=~C4EFSYNC~ END
+	END
 END
 
 /* 光明 */
@@ -286,10 +293,15 @@ BEGIN
 		LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=321 target=1 STR_VAR resource=~%SOURCE_RES%~ END
 END
 
-//侵蚀度标记
+//侵蚀度标记：改由 EEex 402 让 Lua 记账（同 skills.tpa）
 ACTION_PHP_EACH erosion_value AS file => value BEGIN
-	COPY_EXISTING ~c4ef%file%.spl~ override
-		LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=177 target=1 timing=1 parameter2=2 STR_VAR resource=~c4efES%value%~ END
+	ACTION_IF (value < 0) BEGIN
+		COPY_EXISTING ~c4ef%file%.spl~ override
+			LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=402 target=1 timing=0 parameter1=0 parameter2=0 duration=0 STR_VAR resource=~C4EFERM~ END
+	END ELSE BEGIN
+		COPY_EXISTING ~c4ef%file%.spl~ override
+			LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=402 target=1 timing=0 parameter1=0 parameter2=0 duration=0 STR_VAR resource=~C4EFER%value%~ END
+	END
 END
 
 //原力迅捷
@@ -335,6 +347,31 @@ ACTION_FOR_EACH skill IN 602 604 605 606 702 703 704 705 707 BEGIN
 		SPRINT rname @3801
 		SPRINT rname ~%rname%~^~%name%~
 		SAY NAME1 ~%rname%~
+
+	//拾取包装：AP_C4EF<skill>W = 登记（177 → Y）+ 发放（171 → 真能力）
+	//  放进 AP_ 包装，登记与发放都在「拾取那一刻」原子完成。
+	//  否则升级爆发时人物还是武士，原 tick 对账（门槛 Kit(JediC/D)）来不及登记，
+	//  随后 AddKit 会把书里的 HLA 当「上一宗派的技能」抹掉，而且再也补不回来。
+	ACTION_IF (skill = 606) OR (skill = 707) BEGIN
+		OUTER_SPRINT hla_real ~%skill%A~
+	END ELSE BEGIN
+		OUTER_SPRINT hla_real ~%skill%~
+	END
+	LAF CREATE_EMPTY_SPELL STR_VAR name=~c4ef%skill%W~ END
+	COPY_EXISTING ~c4ef%skill%W.spl~ override
+		//名字/描述/图标沿用原来那一格的法术，否则 HLA 列表里会是空白
+		INNER_PATCH_FILE ~c4ef%skill%.spl~ BEGIN
+			READ_LONG 0x8 hla_name
+			READ_LONG 0x50 hla_desc
+			READ_ASCII 0x3a hla_icon (8)
+		END
+		WRITE_LONG 0x8 hla_name
+		WRITE_LONG 0x50 hla_desc
+		WRITE_ASCII 0x3a ~%hla_icon%~ #8
+		WRITE_LONG 0x18 BIT14+BIT15+BIT24+BIT25
+		LPF ALTER_SPELL_HEADER INT_VAR range=10000 target=1 END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=177 target=2 timing=9 parameter2=2 savingthrow=BIT24 STR_VAR resource=~c4ef%skill%Y~ END
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=171 target=2 timing=9 savingthrow=BIT24 STR_VAR resource=~c4ef%hla_real%~ END
 END
 
 /* 高阶技能表控制：放护甲上 */

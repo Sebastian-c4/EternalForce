@@ -1,0 +1,113 @@
+//光剑轻量巡检（EEex 模式）：每槽每秒最多一次，只负责「叫 Lua 来看一眼」
+//
+//  真正的判断都在 M_C4EF.lua 的 C4EF_SyncSprite：状态不一致 / 该有的剑不见了 → 剥光重发；
+//  不是光剑宗派却还带着光剑 → 收走并提示。所以这里不需要逐把写条件。
+//
+//  c4efSabF = 只挂一个 opcode 402 的空法术；ApplySpellRES 走 INSTANT.IDS(160)，
+//  不会打断角色动作、也没有施法动画 —— 每秒调一次不会看出来。
+//
+//  三个块共用同一个每秒计时器，所以每槽每秒最多触发一次；计时器在跑时每个块只花 1 个触发器。
+
+//块 1：同一把光剑超过 1 把（交给 Lua 重发顺便清理）
+IF
+	!GlobalTimerNotExpired("c4EF_SabChk%PN%","Global")
+	OR(32)
+		NumItemsGT("c4efJW1A",Player%PN%,1)
+		NumItemsGT("c4efJW1B",Player%PN%,1)
+		NumItemsGT("c4efJW1C",Player%PN%,1)
+		NumItemsGT("c4efJW1D",Player%PN%,1)
+		NumItemsGT("c4efJW2A",Player%PN%,1)
+		NumItemsGT("c4efJW2B",Player%PN%,1)
+		NumItemsGT("c4efJW2C",Player%PN%,1)
+		NumItemsGT("c4efJW2D",Player%PN%,1)
+		NumItemsGT("c4efJW3A",Player%PN%,1)
+		NumItemsGT("c4efJW3B",Player%PN%,1)
+		NumItemsGT("c4efJW3C",Player%PN%,1)
+		NumItemsGT("c4efJW3D",Player%PN%,1)
+		NumItemsGT("c4efJW4A",Player%PN%,1)
+		NumItemsGT("c4efJW4B",Player%PN%,1)
+		NumItemsGT("c4efJW4C",Player%PN%,1)
+		NumItemsGT("c4efJW4D",Player%PN%,1)
+		NumItemsGT("c4efSW1A",Player%PN%,1)
+		NumItemsGT("c4efSW1B",Player%PN%,1)
+		NumItemsGT("c4efSW1C",Player%PN%,1)
+		NumItemsGT("c4efSW1D",Player%PN%,1)
+		NumItemsGT("c4efSW2A",Player%PN%,1)
+		NumItemsGT("c4efSW2B",Player%PN%,1)
+		NumItemsGT("c4efSW2C",Player%PN%,1)
+		NumItemsGT("c4efSW2D",Player%PN%,1)
+		NumItemsGT("c4efSW3A",Player%PN%,1)
+		NumItemsGT("c4efSW3B",Player%PN%,1)
+		NumItemsGT("c4efSW3C",Player%PN%,1)
+		NumItemsGT("c4efSW3D",Player%PN%,1)
+		NumItemsGT("c4efSW4A",Player%PN%,1)
+		NumItemsGT("c4efSW4B",Player%PN%,1)
+		NumItemsGT("c4efSW4C",Player%PN%,1)
+		NumItemsGT("c4efSW4D",Player%PN%,1)
+THEN
+	RESPONSE #100
+		SetGlobalTimer("c4EF_SabChk%PN%","Global",1)
+		ApplySpellRES("c4efSabF",Player%PN%)
+		Continue()
+END
+
+//块 2：光剑宗派的队友，每秒让 Lua 核对一次「该有的剑还在不在」
+IF
+	!GlobalTimerNotExpired("c4EF_SabChk%PN%","Global")
+	OR(6)
+		Kit(Player%PN%,c4JediA)
+		Kit(Player%PN%,c4JediB)
+		Kit(Player%PN%,c4JediC)
+		Kit(Player%PN%,c4JediD)
+		Kit(Player%PN%,c4SithA)
+		Kit(Player%PN%,c4SithB)
+THEN
+	RESPONSE #100
+		SetGlobalTimer("c4EF_SabChk%PN%","Global",1)
+		ApplySpellRES("c4efSabF",Player%PN%)
+		Continue()
+END
+
+//块 3：从没同步过（SaberKit=0）却带着光剑 —— 交给 Lua 收走并提示
+IF
+	!GlobalTimerNotExpired("c4EF_SabChk%PN%","Global")
+	TriggerOverride(Player%PN%,Global("c4EF_SaberKit","Locals",0))
+	OR(32)
+		HasItem("c4efJW1A",Player%PN%)
+		HasItem("c4efJW1B",Player%PN%)
+		HasItem("c4efJW1C",Player%PN%)
+		HasItem("c4efJW1D",Player%PN%)
+		HasItem("c4efJW2A",Player%PN%)
+		HasItem("c4efJW2B",Player%PN%)
+		HasItem("c4efJW2C",Player%PN%)
+		HasItem("c4efJW2D",Player%PN%)
+		HasItem("c4efJW3A",Player%PN%)
+		HasItem("c4efJW3B",Player%PN%)
+		HasItem("c4efJW3C",Player%PN%)
+		HasItem("c4efJW3D",Player%PN%)
+		HasItem("c4efJW4A",Player%PN%)
+		HasItem("c4efJW4B",Player%PN%)
+		HasItem("c4efJW4C",Player%PN%)
+		HasItem("c4efJW4D",Player%PN%)
+		HasItem("c4efSW1A",Player%PN%)
+		HasItem("c4efSW1B",Player%PN%)
+		HasItem("c4efSW1C",Player%PN%)
+		HasItem("c4efSW1D",Player%PN%)
+		HasItem("c4efSW2A",Player%PN%)
+		HasItem("c4efSW2B",Player%PN%)
+		HasItem("c4efSW2C",Player%PN%)
+		HasItem("c4efSW2D",Player%PN%)
+		HasItem("c4efSW3A",Player%PN%)
+		HasItem("c4efSW3B",Player%PN%)
+		HasItem("c4efSW3C",Player%PN%)
+		HasItem("c4efSW3D",Player%PN%)
+		HasItem("c4efSW4A",Player%PN%)
+		HasItem("c4efSW4B",Player%PN%)
+		HasItem("c4efSW4C",Player%PN%)
+		HasItem("c4efSW4D",Player%PN%)
+THEN
+	RESPONSE #100
+		SetGlobalTimer("c4EF_SabChk%PN%","Global",1)
+		ApplySpellRES("c4efSabF",Player%PN%)
+		Continue()
+END

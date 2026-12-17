@@ -10,8 +10,23 @@
 */
 // COPY ~%MOD_FOLDER%/2da~							override
 
+	//当前宗派索引 c4EF_CurrentKit（1..6，对应 JediA..SithB）与"光剑刚被剥掉"标记
+	OUTER_FOR (ai=1;ai<7;++ai) BEGIN
+		LAF CREATE_EFFECT INT_VAR opcode=187 timing=0 parameter1=%ai% STR_VAR name=~c4efCkI%ai%~ variable=~c4EF_CurrentKit~ END
+	END
+
+	//巡检/重发入口法术：只挂一个 402，剥与发都由 M_C4EF.lua 负责。
+	// （以前这里自己也剥一遍，会和 Lua 的 C4EF_Strip 重复，而且剥完就记不得「本来有哪些」，
+	//   补不回「获得/不可丢弃/错误专攻」这三句提示。）
+	LAF CREATE_EMPTY_SPELL STR_VAR name=c4efSabF END
+	COPY_EXISTING c4efSabF.spl override
+		WRITE_LONG 0x18 (BIT14 + BIT15 + BIT24 +  BIT25)
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=402 target=2 timing=0 duration=0 STR_VAR resource=~C4EFSYNC~ END
+
 ACTION_PHP_EACH kit_armor AS kit0 => spell BEGIN
 	
+	//本宗派的序号（写进 c4EF_CurrentKit）
+
 	//宗派标识归0效果
 	LAF GET_UNIQUE_FILE_NAME STR_VAR extension=eff base=~c4EF_KIT_Identifier_%kit0%_0~ RET ~%kit0%0~=filename END
 	LAF CREATE_EFFECT INT_VAR opcode=187 timing=1 STR_VAR name= EVAL ~%%kit0%0%~ variable=~c4EF_KIT_%kit0%~ END
@@ -27,13 +42,18 @@ ACTION_PHP_EACH kit_armor AS kit0 => spell BEGIN
 END
 
 
-ACTION_PHP_EACH kit_armor AS kit0 => spell0 BEGIN	
+//序号按 kit_armor 的遍历顺序（JediA..SithB）递增，不做字符串比较
+OUTER_SET myidx = 0
+
+ACTION_FOR_EACH kit0 IN JediA JediB JediC JediD SithA SithB BEGIN
+	OUTER_SET myidx = myidx + 1
 	
-	//表格中设定宗派标识法术
-	LAF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_KIT_Identifier_%kit0%_0~ RET ~%kit0%0~=filename END
+	//表格中设定宗派标识法术（resref 固定为 c4efId<序号>，AddKit 之后按名字直接施放）
+	OUTER_SPRINT ~%kit0%0~ ~c4efId%myidx%~
+	PRINT ~[c4efId] %kit0% -> c4efId%myidx%~
 	COPY ~%mod_root%/itm/c4efLS00.spl~ ~override/%%kit0%0%.spl~
 		WRITE_LONG 0x18 (BIT14 + BIT15 + BIT24 +  BIT25)
-		PATCH_BASH_FOR ~override~ ~c4ef[JS]W[123][A-D].itm~ BEGIN
+		PATCH_BASH_FOR ~override~ ~c4ef[JS]W[1-4][A-D].itm~ BEGIN
 			LPF ADD_SPELL_EFFECT INT_VAR opcode=112 timing=1 target=2 STR_VAR resource=~%BASH_FOR_RES%~ END
 			LPF ADD_SPELL_EFFECT INT_VAR opcode=123 timing=1 target=2 STR_VAR resource=~%BASH_FOR_RES%~ END
 		END
@@ -45,13 +65,18 @@ ACTION_PHP_EACH kit_armor AS kit0 => spell0 BEGIN
 			END
 		END
 
+		LPF ADD_SPELL_EFFECT INT_VAR opcode=177 timing=1 target=2 parameter2=2 STR_VAR resource=~c4efCkI%myidx%~ END
+	LPF ADD_SPELL_EFFECT INT_VAR opcode=402 target=2 timing=0 duration=0 STR_VAR resource=~C4EFSYNC~ END
+
 	COPY_EXISTING ~c4%kit0%.2da~ override
 		TO_UPPER spell
 		COUNT_2DA_COLS cols
 		SET_2DA_ENTRY 2 1 cols ~AP_%%kit0%0%~
 		PRETTY_PRINT_2DA
 		
-	//光剑控制
+
+//光剑控制（EEex 模式下由 M_C4EF.lua 负责，下面这 32×4 个「给/收/提示」法术不再生成）
+	ACTION_IF c4ef_eeex = 0 BEGIN
 	ACTION_PHP_EACH sabre_check AS value => prof BEGIN
 		OUTER_SPRINT weapon ~%value_0%~
 		OUTER_SPRINT kit1 ~%value_1%~
@@ -100,5 +125,29 @@ ACTION_PHP_EACH kit_armor AS kit0 => spell0 BEGIN
 			LPF ADD_SPELL_EFFECT INT_VAR opcode=139 timing=1 target=2 parameter1= RESOLVE_STR_REF ((AT string)) END
 			
 	END
+	END
 	
+END
+
+//切换剑式菜单：升级走 CLAB（3/6/9/12/15 级列应用 c4efJj2R..6R，每支 = 清空全部菜单 + 只发第 n 型）
+// 1 级那列留空：1 级的菜单由 c4efId1..6 上的 402 负责，否则会重复发一次
+ACTION_FOR_EACH kit0 IN JediA JediB BEGIN
+	COPY_EXISTING ~c4%kit0%.2da~ override
+		COUNT_2DA_COLS cols
+		SET_2DA_ENTRY 6 3  cols ~c4efJj2R~
+		SET_2DA_ENTRY 6 6  cols ~c4efJj3R~
+		SET_2DA_ENTRY 6 9  cols ~c4efJj4R~
+		SET_2DA_ENTRY 6 12 cols ~c4efJj5R~
+		SET_2DA_ENTRY 6 15 cols ~c4efJj6R~
+		PRETTY_PRINT_2DA
+END
+
+//EEex：换宗派（AddKit）不重放 CLAB，让 Lua 在宗派标识后按「宗派 + 等级」补一次菜单
+ACTION_IF c4ef_eeex = 1 BEGIN
+	OUTER_SET jjidx = 0
+	ACTION_FOR_EACH kit0 IN JediA JediB JediC JediD SithA SithB BEGIN
+		OUTER_SET jjidx = jjidx + 1
+		COPY_EXISTING ~c4efId%jjidx%.spl~ override
+			LPF ADD_SPELL_EFFECT INT_VAR opcode=402 target=2 timing=0 duration=0 STR_VAR resource=~C4EFJJ~ END
+	END
 END

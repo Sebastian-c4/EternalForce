@@ -1,6 +1,19 @@
 
 ACTION_IF !VARIABLE_IS_SET always_once_section BEGIN
 	OUTER_SET always_once_section = 1
+
+	// 光剑给/收改由 EEex Lua（lua/M_C4EF.lua）负责，省掉 sabre_check 的 32×5 条脚本块。
+	// 注意：v5.0 起本模组**硬依赖 EEex**（tp2 里有 REQUIRE_PREDICATE），所以下面的 0 分支已不可达；
+	//       留着只作代码参考，不要再指望改成 0 能把脚本块装回来 —— 剑式菜单与 HLA 对账那两批已经删掉了。
+	OUTER_SET c4ef_lua_sabre = 1
+
+	// 所有「只有 EEex 才有意义」的安装项都看这一个开关（opcode 402 / C4EFStr.lua）。
+	// 注意：EEex 必须先于本 mod 安装，否则这里退化成 0（走旧脚本路径）。
+	ACTION_IF (c4ef_lua_sabre = 1) AND FILE_EXISTS_IN_GAME ~M___EEex.lua~ BEGIN
+		OUTER_SET c4ef_eeex = 1
+	END ELSE BEGIN
+		OUTER_SET c4ef_eeex = 0
+	END
 		
 	OUTER_SPRINT LIBS				~%mod_root%/lib~
 	OUTER_SPRINT SCRIPTS		~%mod_root%/baf~

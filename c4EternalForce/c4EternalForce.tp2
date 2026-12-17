@@ -1,7 +1,7 @@
 BACKUP ~_c4mods_external/c4EternalForce/backup~
-AUTHOR ~c4demon@gmail.com~
+AUTHOR ~c4demon@gmail.com, spark_gs_gs~
 
-VERSION ~v4.4~
+VERSION ~v5.1~
 AUTO_EVAL_STRINGS
 
 README ~c4EternalForce/lang/%LANGUAGE%/readme.pdf~
@@ -29,6 +29,7 @@ LANGUAGE 	~Simplified Chinese~
 BEGIN @-1
 DESIGNATED 1
 REQUIRE_PREDICATE GAME_IS ~bgee bg2ee eet~ @-10000
+REQUIRE_PREDICATE FILE_EXISTS_IN_GAME ~M___EEex.lua~ @-20000
 
-OUTER_SET c4EternalForceVer=440
+OUTER_SET c4EternalForceVer=510
 LAF run STR_VAR file=install_kits file_loc=components END

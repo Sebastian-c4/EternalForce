@@ -206,7 +206,7 @@ ACTION_IF !VARIABLE_IS_SET immutable_initialise BEGIN // only do this once, not 
 	END
 
 	ACTION_IF !VARIABLE_IS_SET external_loc BEGIN
-		OUTER_SPRINT external_loc _c4mods_external
+		OUTER_SPRINT external_loc _gsmods_external
 	END
 
 	ACTION_IF !VARIABLE_IS_SET tra_base BEGIN

@@ -1,59 +1,66 @@
 DEFINE_ACTION_FUNCTION script BEGIN
 
+	//光剑给/收：EEex 模式下装 Lua（含提示文本的 strref 表）；否则沿用 sabre_check.baf
+	ACTION_IF c4ef_eeex = 1 BEGIN
+		COPY ~%mod_root%/lua/M_C4EF.lua~ ~override/M_C4EF.lua~
+
+		//提示文本只能安装期解析（tra → dialog.tlk），生成一张小表给 Lua 用
+		OUTER_SET s_jedi_new    = RESOLVE_STR_REF (@1011)
+		OUTER_SET s_jedi_nodrop = RESOLVE_STR_REF (@1012)
+		OUTER_SET s_jedi_prof   = RESOLVE_STR_REF (@1013)
+		OUTER_SET s_jedi_kit    = RESOLVE_STR_REF (@1014)
+		OUTER_SET s_sith_new    = RESOLVE_STR_REF (@1021)
+		OUTER_SET s_sith_nodrop = RESOLVE_STR_REF (@1022)
+		OUTER_SET s_sith_prof   = RESOLVE_STR_REF (@1023)
+		OUTER_SET s_sith_kit    = RESOLVE_STR_REF (@1024)
+		//侵蚀度变化的消息栏播报（数值是 Lua 拼的，这里只解析三段固定文字）
+		OUTER_SET s_erosion_up   = RESOLVE_STR_REF (@1051)
+		OUTER_SET s_erosion_down = RESOLVE_STR_REF (@1052)
+		OUTER_SET s_erosion_now  = RESOLVE_STR_REF (@1053)
+		COPY ~%mod_root%/lua/C4EFStr.lua~ ~override/C4EFStr.lua~ EVALUATE_BUFFER
+
+		OUTER_SPRINT sabre_once_baf ~%SCRIPTS%/sabre_fixup.baf~
+	END ELSE BEGIN
+		OUTER_SPRINT sabre_once_baf ~%LIBS%/empty.baf~
+	END
+
 	LAF create_observer STR_VAR name=c4efOBV END
 
-	COPY ~%SCRIPTS%/erosion_icon_1.baf~ ~%workspace%/erosion_icon.baf~
-		FOR (sd=1;sd<30;++sd) BEGIN
-			APPEND_FILE_EVALUATE ~%SCRIPTS%/erosion_icon_2.baf~ EVAL
-		END
-		
+	//侵蚀图标已搬到 M_C4EF.lua（402 记账 + 读档重建），不再拼 31 段轮询块
 	COPY ~%SCRIPTS%/styles_switch_skill.baf~ ~%workspace%/styles.baf~
 		APPEND_FILE_EVALUATE ~%SCRIPTS%/styles_abilities.baf~ EVAL
-		FOR (form=1;form<7;++form) BEGIN
-			FOR (form7_level=1;form7_level<10;++form7_level) BEGIN
-				SET level1=16+form7_level*2
-				SET level2=(level1<34) ? (level1+2) : 51
-				SET delay=6+form7_level*6
-				APPEND_FILE_EVALUATE ~%SCRIPTS%/styles_form7_last.baf~
-			END
-			APPEND_FILE_EVALUATE ~%SCRIPTS%/styles_form7_end.baf~
-		END
+		//七型（16 段：9 启动 + 6 还原 + 1 兜底）已整体搬进 M_C4EF.lua 的
+		//C4EFJS0 / C4EFJS1 / C4EF_SyncForm7（借 c4efSabF 的每秒 402 做巡检），这里不再追加
 
-	COPY ~%SCRIPTS%/skills_hla_1.baf~ ~%workspace%/skills_hla.baf~
-		PATCH_FOR_EACH skill IN 602 604 605 606 702 703 704 705 707 BEGIN
-			INNER_PATCH ~%skill%~ BEGIN
-				READ_BYTE 0 type
-				type=type -48
-				PATCH_IF type=6 BEGIN
-					SPRINT match_kit "OR(2) Kit(Player%PN%, c4JediC) Kit(Player%PN%, c4JediD)"
-				END ELSE SPRINT match_kit "Kit(Player%PN%, c4SithB)"
-			END
-			PATCH_IF skill=606 || skill=707 BEGIN
-				SPRINT real ~%skill%A~
-			END ELSE SPRINT real ~%skill%~
-			APPEND_FILE_EVALUATE ~%SCRIPTS%/skills_hla_2.baf~
-		END
+	//技能（HLA）对账已搬到 M_C4EF.lua 的 C4EF_SyncHLA（读档时对一次），不再追加脚本
 
-	COPY ~%SCRIPTS%/armor_check.baf~ ~%workspace%/armor_and_sabre.baf~
-		APPEND_FILE_EVALUATE ~%SCRIPTS%/sabre_check_both.baf~ EVAL
-		PHP_EACH sabre_check AS value => prof BEGIN
-			SPRINT weapon ~%value_0%~
-			SPRINT kit1 ~%value_1%~
-			SPRINT kit2 ~%value_2%~
-			
-			LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_GIVE_%weapon%_NEW~ RET spell1=filename END
-			LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_GIVE_%weapon%_NODROP~ RET spell2=filename END
-			LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_TAKE_%weapon%_WRONG_PROF~ RET spell3=filename END
-			LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_TAKE_%weapon%_WRONG_KIT~ RET spell4=filename END
-			
-			APPEND_FILE_EVALUATE ~%SCRIPTS%/sabre_check.baf~
-		END
+	//EEex 模式下 sabre_check.baf 不装，那 32×4 个「给/收/提示」法术也不用生成。
+	//注意：这里必须用 ACTION_IF —— PATCH_IF 在 patch 作用域里读不到 c4ef_eeex（会被当成 0）。
+	ACTION_IF c4ef_eeex = 1 BEGIN
+		COPY ~%SCRIPTS%/armor_check.baf~ ~%workspace%/armor_and_sabre.baf~
+			APPEND_FILE_EVALUATE ~%SCRIPTS%/sabre_check_both.baf~ EVAL
+			APPEND_FILE_EVALUATE ~%sabre_once_baf%~
+	END ELSE BEGIN
+		COPY ~%SCRIPTS%/armor_check.baf~ ~%workspace%/armor_and_sabre.baf~
+			APPEND_FILE_EVALUATE ~%SCRIPTS%/sabre_check_both.baf~ EVAL
+			PHP_EACH sabre_check AS value => prof BEGIN
+				SPRINT weapon ~%value_0%~
+				SPRINT kit1 ~%value_1%~
+				SPRINT kit2 ~%value_2%~
+
+				LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_GIVE_%weapon%_NEW~ RET spell1=filename END
+				LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_GIVE_%weapon%_NODROP~ RET spell2=filename END
+				LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_TAKE_%weapon%_WRONG_PROF~ RET spell3=filename END
+				LPF GET_UNIQUE_FILE_NAME STR_VAR extension=spl base=~c4EF_TAKE_%weapon%_WRONG_KIT~ RET spell4=filename END
+
+				APPEND_FILE_EVALUATE ~%SCRIPTS%/sabre_check.baf~
+			END
+			APPEND_FILE_EVALUATE ~%sabre_once_baf%~
+	END
 
 	COPY ~%SCRIPTS%/see_enemy.baf~ ~%workspace%/observer.baf~
 		APPEND_FILE ~%SCRIPTS%/choose_prof.baf~
-		APPEND_FILE ~%workspace%/erosion_icon.baf~
 		APPEND_FILE ~%workspace%/styles.baf~
-		APPEND_FILE ~%workspace%/skills_hla.baf~
 		APPEND_FILE ~%workspace%/armor_and_sabre.baf~
 		APPEND_FILE ~%SCRIPTS%/kit_upgrade.baf~
 		APPEND_FILE ~%SCRIPTS%/alignment_change.baf~
@@ -61,5 +68,5 @@ DEFINE_ACTION_FUNCTION script BEGIN
 	OUTER_FOR (PN=1;PN<7;++PN) BEGIN
 		EXTEND_BOTTOM ~c4efOBV%PN%.bcs~ ~%workspace%/observer.baf~ EVAL
 	END
-	
+
 END

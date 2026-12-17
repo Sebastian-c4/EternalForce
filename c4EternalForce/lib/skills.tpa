@@ -428,10 +428,16 @@ DEFINE_ACTION_FUNCTION skills BEGIN
 			LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=321 target=1 STR_VAR resource=~%SOURCE_RES%~ END
 	END
 
-	//侵蚀度标记
+	//侵蚀度标记：改由 EEex 402 让 Lua 记账
+	//（旧写法是永久 177 → 309 Increment，引擎每 tick 重解码 EFF，值会一路冲过 29）
 	ACTION_PHP_EACH erosion_value AS file => value BEGIN
-		COPY_EXISTING ~c4ef%file%.spl~ override
-			LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=177 target=1 timing=1 parameter2=2 STR_VAR resource=~c4efES%value%~ END
+		ACTION_IF (value < 0) BEGIN
+			COPY_EXISTING ~c4ef%file%.spl~ override
+				LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=402 target=1 timing=0 parameter1=0 parameter2=0 duration=0 STR_VAR resource=~C4EFERM~ END
+		END ELSE BEGIN
+			COPY_EXISTING ~c4ef%file%.spl~ override
+				LPF ADD_SPELL_EFFECT INT_VAR insert_point=0 opcode=402 target=1 timing=0 parameter1=0 parameter2=0 duration=0 STR_VAR resource=~C4EFER%value%~ END
+		END
 	END
 
 	//原力迅捷
@@ -441,5 +447,22 @@ DEFINE_ACTION_FUNCTION skills BEGIN
 
 	/* 高阶 */
 	INCLUDE ~%LIBS%/skills_HLA.tph~
+
+	/* 次要类型（MSECTYPE.2DA：7=战斗防护 1=法术防护 6=咒法） */
+	ACTION_FOR_EACH file IN c4ef101 c4ef102 c4ef103 c4ef104 c4ef204 c4ef205 BEGIN
+		COPY_EXISTING ~%file%.spl~ override
+			WRITE_BYTE 0x27 7
+		BUT_ONLY
+	END
+	ACTION_FOR_EACH file IN c4ef402 c4ef403 BEGIN
+		COPY_EXISTING ~%file%.spl~ override
+			WRITE_BYTE 0x27 1
+		BUT_ONLY
+	END
+	ACTION_FOR_EACH file IN c4ef604 c4ef704 BEGIN
+		COPY_EXISTING ~%file%.spl~ override
+			WRITE_BYTE 0x27 6
+		BUT_ONLY
+	END
 	
 END
